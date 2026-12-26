@@ -382,26 +382,28 @@
       </section>
 
       <section class="card">
-        <h3 class="section-title">可选：AI 答疑接口配置（不填也能 100% 离线用）</h3>
-        <p class="muted-text">支持任意 OpenAI 兼容接口（如 DeepSeek、通义千问等），密钥仅保存在你的本机浏览器中。</p>
+        <h3 class="section-title">可选：AI 答疑与出题（原生支持 Google Gemini + 兼容接口）</h3>
+        <p class="muted-text">支持 Google Gemini 官方接口（遇 429/503 自动重试换模型）及 DeepSeek/通义等兼容接口。密钥仅存于你本机浏览器，绝不上传云端；同域名下会自动尝试复用高数助手里已保存的本地 Key。</p>
         <div class="form-grid" style="margin-top:10px;">
           <div class="input-field">
             <label for="aiBaseUrl">接口地址 (Base URL)</label>
-            <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" />
+            <input type="text" id="aiBaseUrl" placeholder="https://generativelanguage.googleapis.com/v1beta" />
           </div>
           <div class="form-row-2">
             <div class="input-field">
               <label for="aiModel">模型名</label>
-              <input type="text" id="aiModel" placeholder="deepseek-chat" />
+              <input type="text" id="aiModel" placeholder="gemini-2.5-flash" />
             </div>
             <div class="input-field">
-              <label for="aiApiKey">API Key</label>
-              <input type="password" id="aiApiKey" placeholder="sk-..." />
+              <label for="aiApiKey">API Key（仅存本机）</label>
+              <input type="password" id="aiApiKey" placeholder="AIza... 或 sk-..." />
             </div>
           </div>
-          <div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <button class="btn btn-primary" id="btnSaveAiCfg">保存 AI 配置</button>
+            <button class="btn btn-outline-primary" id="btnTestGemini">⚡ 自动检测可用 Gemini 模型</button>
           </div>
+          <div class="muted-text" id="aiStatusHint"></div>
         </div>
       </section>
 

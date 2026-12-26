@@ -45,21 +45,58 @@
     favIds: [],
     favSnapshots: {},
     customQuestions: [],
-    aiCfg: { baseUrl: '', model: 'deepseek-chat', apiKey: '' }
+    aiCfg: {
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-flash',
+      apiKey: ''
+    }
   };
 
+  function tryReuseSameOriginAiKey() {
+    try {
+      const mathRaw = localStorage.getItem('tongji_math_pro_ai_v2');
+      if (mathRaw) {
+        const parsed = JSON.parse(mathRaw);
+        if (parsed && parsed.apiKey && String(parsed.apiKey).trim()) {
+          return {
+            baseUrl: parsed.baseUrl || 'https://generativelanguage.googleapis.com/v1beta',
+            model: parsed.model || 'gemini-2.5-flash',
+            apiKey: String(parsed.apiKey).trim(),
+            fromShared: true
+          };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   function loadStore() {
+    let merged;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return JSON.parse(JSON.stringify(defaultStore));
-      const parsed = JSON.parse(raw);
-      return Object.assign(JSON.parse(JSON.stringify(defaultStore)), parsed, {
-        catStats: Object.assign(JSON.parse(JSON.stringify(defaultStore.catStats)), parsed.catStats || {}),
-        aiCfg: Object.assign(JSON.parse(JSON.stringify(defaultStore.aiCfg)), parsed.aiCfg || {})
-      });
+      if (!raw) merged = JSON.parse(JSON.stringify(defaultStore));
+      else {
+        const parsed = JSON.parse(raw);
+        merged = Object.assign(JSON.parse(JSON.stringify(defaultStore)), parsed, {
+          catStats: Object.assign(JSON.parse(JSON.stringify(defaultStore.catStats)), parsed.catStats || {}),
+          aiCfg: Object.assign(JSON.parse(JSON.stringify(defaultStore.aiCfg)), parsed.aiCfg || {})
+        });
+      }
     } catch (e) {
-      return JSON.parse(JSON.stringify(defaultStore));
+      merged = JSON.parse(JSON.stringify(defaultStore));
     }
+    if (!merged.aiCfg.baseUrl) merged.aiCfg.baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
+    if (!merged.aiCfg.model || merged.aiCfg.model === 'deepseek-chat') {
+      if (merged.aiCfg.baseUrl.includes('googleapis.com')) merged.aiCfg.model = 'gemini-2.5-flash';
+    }
+    if (!merged.aiCfg.apiKey) {
+      const shared = tryReuseSameOriginAiKey();
+      if (shared) {
+        merged.aiCfg = { baseUrl: shared.baseUrl, model: shared.model, apiKey: shared.apiKey };
+        merged._reusedSharedKey = true;
+      }
+    }
+    return merged;
   }
 
   const store = loadStore();
@@ -1397,43 +1434,147 @@
     ta.remove();
   }
 
-  // ==================== AI 单题答疑（可选） ====================
+  // ==================== AI 统一调用引擎（原生支持 Google Gemini + OpenAI 兼容） ====================
+  function rankGeminiModel(name) {
+    const n = name.toLowerCase();
+    let score = 0;
+    if (n.includes('flash-lite')) score += 400;
+    else if (n.includes('flash')) score += 380;
+    else if (n.includes('pro')) score += 150;
+    else score += 100;
+    if (!/preview|exp|latest|thinking/.test(n)) score += 60;
+    if (/exp|latest/.test(n)) score -= 50;
+    const ver = n.match(/gemini-(\d+)(?:\.(\d+))?/);
+    if (ver) score += Number(ver[1]) * 10 + Number(ver[2] || 0);
+    return score;
+  }
+
+  async function listGeminiCandidates(apiKey) {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(`无法获取模型列表 (HTTP ${resp.status})：${txt.slice(0, 100)}`);
+    }
+    const data = await resp.json();
+    const list = (data.models || [])
+      .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map(m => (m.name || '').replace(/^models\//, ''))
+      .filter(name => name.startsWith('gemini-') && !/image|tts|audio|embedding|aqa|vision|robotics|veo|imagen|nano|gemma/i.test(name));
+    return Array.from(new Set(list)).sort((a, b) => rankGeminiModel(b) - rankGeminiModel(a));
+  }
+
+  async function invokeGeminiNative(apiKey, model, messages, isProbe) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const sysMsg = (messages.find(m => m.role === 'system') || {}).content || '';
+    const userText = messages.filter(m => m.role !== 'system').map(m => m.content).join('\n\n');
+    const body = { contents: [{ role: 'user', parts: [{ text: userText }] }], generationConfig: { temperature: 0.45 } };
+    if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg }] };
+    const resp = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!resp.ok) {
+      const raw = await resp.text().catch(() => '');
+      const err = new Error(`HTTP ${resp.status}`);
+      err.status = resp.status;
+      err.raw = raw;
+      throw err;
+    }
+    const data = await resp.json();
+    if (isProbe) {
+      if (Array.isArray(data.candidates) && data.candidates.length > 0) return 'OK';
+      throw new Error('探测响应异常');
+    }
+    const text = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts || [])
+      .map(p => p.text || '').join('');
+    if (!text) throw new Error('模型返回内容为空');
+    return text;
+  }
+
+  async function findWorkingGeminiModel(apiKey, preferredModel, onProgress, skipModel) {
+    const candidates = await listGeminiCandidates(apiKey);
+    if (!candidates.length) throw new Error('该 API Key 下未查到可用 Gemini 文本模型');
+    const ordered = [];
+    if (preferredModel && preferredModel !== skipModel && candidates.includes(preferredModel)) ordered.push(preferredModel);
+    candidates.forEach(c => { if (c !== skipModel && !ordered.includes(c)) ordered.push(c); });
+    const maxTry = Math.min(ordered.length, 8);
+    for (let i = 0; i < maxTry; i++) {
+      const m = ordered[i];
+      if (onProgress) onProgress(`正在实测 (${i + 1}/${maxTry})：${m} ...`);
+      try {
+        await invokeGeminiNative(apiKey, m, [{ role: 'user', content: 'Reply OK' }], true);
+        return m;
+      } catch (e) {
+        if (e.status === 400 || e.status === 401 || e.status === 403) {
+          throw new Error(`API Key 或节点地区被拒绝 (HTTP ${e.status})，请检查密钥与代理节点。`);
+        }
+      }
+    }
+    throw new Error('已探测多个 Gemini 模型均不可用（可能配额受限或地区限制）');
+  }
+
+  async function callUnifiedAI(messages) {
+    const baseUrl = (store.aiCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').trim();
+    let model = (store.aiCfg.model || 'gemini-2.5-flash').trim();
+    const apiKey = (store.aiCfg.apiKey || '').trim();
+    if (!apiKey) throw new Error('尚未填入 API Key');
+
+    const isGoogle = baseUrl.includes('generativelanguage.googleapis.com') || apiKey.startsWith('AIza');
+    if (isGoogle) {
+      try {
+        return await invokeGeminiNative(apiKey, model, messages, false);
+      } catch (e) {
+        if (e.status === 503 || e.status === 500 || e.status === 502 || e.status === 504) {
+          await new Promise(r => setTimeout(r, 1200));
+          try { return await invokeGeminiNative(apiKey, model, messages, false); } catch (_) {
+            const backup = await findWorkingGeminiModel(apiKey, null, null, model);
+            return await invokeGeminiNative(apiKey, backup, messages, false);
+          }
+        }
+        if (e.status === 404 || e.status === 429) {
+          const working = await findWorkingGeminiModel(apiKey, null, null, model);
+          store.aiCfg.model = working;
+          saveStore();
+          if ($('aiModel')) $('aiModel').value = working;
+          return await invokeGeminiNative(apiKey, working, messages, false);
+        }
+        throw new Error(`Gemini 调用失败 (HTTP ${e.status || '网络错误'})：${(e.raw || e.message || '').slice(0, 100)}`);
+      }
+    }
+
+    const url = baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+      body: JSON.stringify({ model, messages })
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!reply) throw new Error('接口未返回有效文本');
+    return reply;
+  }
+
   async function requestAiExplain() {
     const q = practice.currentQ;
-    if (!q || !store.aiCfg.baseUrl || !store.aiCfg.apiKey) return;
+    if (!q || !store.aiCfg.apiKey) return;
     const box = $('qAiAnswerBox');
     box.classList.remove('hidden');
-    box.textContent = '正在请求 AI 老师拆解本题...';
+    box.textContent = '正在请求 AI 助教拆解本题...';
     try {
-      const url = store.aiCfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + store.aiCfg.apiKey
-        },
-        body: JSON.stringify({
-          model: store.aiCfg.model || 'deepseek-chat',
-          messages: [
-            { role: 'system', content: '你是耐心的考研 408 数据结构助教，请用通俗直观的语言分步讲解题目，并提醒一个初学者最容易掉进的坑。' },
-            { role: 'user', content: `题目：${q.stem}\n选项：${q.options.join(' | ')}\n标准解析：${q.explanation}` }
-          ]
-        })
-      });
-      const data = await resp.json();
-      const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      box.textContent = reply || '接口未返回有效文本，请检查配置。';
+      const reply = await callUnifiedAI([
+        { role: 'system', content: '你是耐心的考研 408 数据结构助教，请用通俗直观的语言分步讲解题目，并提醒一个初学者最容易掉进的坑。' },
+        { role: 'user', content: `题目：${q.stem}\n选项：${q.options.join(' | ')}\n标准解析：${q.explanation}` }
+      ]);
+      box.textContent = reply;
     } catch (e) {
-      box.textContent = '请求失败（请检查网络、Base URL 或浏览器跨域设置）：' + e.message;
+      box.textContent = '请求失败：' + e.message;
     }
   }
 
   async function generateAiWeakQuestions() {
-    if (!(store.aiCfg && store.aiCfg.baseUrl && store.aiCfg.apiKey)) {
-      showToast('请先到「设置」页填好 AI 接口和 Key，才能自动出新题');
+    if (!(store.aiCfg && store.aiCfg.apiKey)) {
+      showToast('请先到「题库设置」页填入你的 Google Gemini（或兼容接口）API Key');
+      switchView('settings');
       return;
     }
-    // 找当前最薄弱的章节或错题
     const cats = ['linear', 'stack', 'tree', 'sort', 'graph'];
     let weakCat = practice.cat !== 'all' ? practice.cat : 'tree';
     let minRate = 2;
@@ -1448,20 +1589,10 @@
     btn.disabled = true;
     btn.textContent = 'AI 出题中...';
     try {
-      const url = store.aiCfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + store.aiCfg.apiKey },
-        body: JSON.stringify({
-          model: store.aiCfg.model || 'deepseek-chat',
-          messages: [
-            { role: 'system', content: '你是考研408数据结构命题专家。只输出纯JSON数组（不要Markdown代码块），包含2道单项选择题，格式：[{"sub":"考点","diff":"提高","stem":"题干","options":["A项","B项","C项","D项"],"answer":0,"hint":"提示","explanation":"详细解析","pitfall":"易错点"}]' },
-            { role: 'user', content: `请围绕【${catLabel(weakCat)}】生成 2 道高质量 408 风格新题，确保答案精确无误。` }
-          ]
-        })
-      });
-      const data = await resp.json();
-      const raw = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+      const raw = await callUnifiedAI([
+        { role: 'system', content: '你是考研408数据结构命题专家。只输出纯JSON数组（不要Markdown代码块），包含2道单项选择题，格式：[{"sub":"考点","diff":"提高","stem":"题干","options":["A项","B项","C项","D项"],"answer":0,"hint":"提示","explanation":"详细解析","pitfall":"易错点"}]' },
+        { role: 'user', content: `请围绕【${catLabel(weakCat)}】生成 2 道高质量 408 风格新题，确保答案精确无误。` }
+      ]);
       const jsonMatch = raw.match(/\[[\s\S]*\]/);
       const arr = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
       let added = 0;
@@ -1881,19 +2012,53 @@
     };
 
     // 设置页事件
-    $('aiBaseUrl').value = store.aiCfg.baseUrl || '';
-    $('aiModel').value = store.aiCfg.model || 'deepseek-chat';
+    $('aiBaseUrl').value = store.aiCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta';
+    $('aiModel').value = store.aiCfg.model || 'gemini-2.5-flash';
     $('aiApiKey').value = store.aiCfg.apiKey || '';
+    if ($('aiStatusHint')) {
+      $('aiStatusHint').textContent = store._reusedSharedKey
+        ? '✔ 已自动从同域名高数助手的本地缓存复用到你的 API Key，可直接用！'
+        : (store.aiCfg.apiKey ? '✔ 本机已保存 API Key，可直接使用 AI 答疑与加新题。' : '当前未填 Key（纯离线功能照常 100% 可用；粘贴一次 Key 点保存即可永久记住）。');
+    }
 
     $('btnSaveAiCfg').onclick = () => {
       store.aiCfg = {
-        baseUrl: $('aiBaseUrl').value.trim(),
-        model: $('aiModel').value.trim() || 'deepseek-chat',
+        baseUrl: $('aiBaseUrl').value.trim() || 'https://generativelanguage.googleapis.com/v1beta',
+        model: $('aiModel').value.trim() || 'gemini-2.5-flash',
         apiKey: $('aiApiKey').value.trim()
       };
       saveStore();
+      if ($('aiStatusHint')) {
+        $('aiStatusHint').textContent = store.aiCfg.apiKey ? '✔ 已保存到本机浏览器（不上传云端）。' : '已清空 API Key。';
+      }
       showToast('AI 配置已保存至本地');
     };
+
+    if ($('btnTestGemini')) {
+      $('btnTestGemini').onclick = async () => {
+        const key = $('aiApiKey').value.trim();
+        if (!key) { showToast('请先粘贴你的 Google Gemini API Key'); return; }
+        const hint = $('aiStatusHint');
+        const btn = $('btnTestGemini');
+        btn.disabled = true;
+        try {
+          const working = await findWorkingGeminiModel(key, $('aiModel').value.trim(), msg => {
+            if (hint) hint.textContent = msg;
+          });
+          $('aiBaseUrl').value = 'https://generativelanguage.googleapis.com/v1beta';
+          $('aiModel').value = working;
+          store.aiCfg = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: working, apiKey: key };
+          saveStore();
+          if (hint) hint.textContent = `✔ 检测成功！已自动选用可用模型：${working} 并保存。`;
+          showToast('检测通过：' + working);
+        } catch (e) {
+          if (hint) hint.textContent = '✘ ' + e.message;
+          showToast('检测失败，请看下方提示');
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
 
     $('btnSaveCustomQ').onclick = () => {
       const stem = $('addStem').value.trim();
