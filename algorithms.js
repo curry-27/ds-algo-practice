@@ -1722,7 +1722,7 @@
         { id: 2, label: '2', x: 225, y: 198 }, { id: 3, label: '3', x: 390, y: 42 },
         { id: 4, label: '4', x: 390, y: 198 }, { id: 5, label: '5', x: 540, y: 120 }
       ],
-      edges: [[0, 1, 6], [0, 2, 1], [1, 2, 5], [1, 3, 3], [2, 3, 5], [2, 4, 6], [3, 4, 2], [3, 5, 4], [4, 5, 6]]
+      edges: [[0, 1, 3], [0, 2, 1], [1, 2, 2], [1, 3, 4], [2, 3, 5], [2, 4, 6], [3, 4, 2], [3, 5, 4], [4, 5, 6]]
     }
   };
 
@@ -2150,10 +2150,10 @@
     {
       id: 'kruskal', cat: 'graph', catName: '图论进阶', name: '并查集 & Kruskal', subtitle: '路径压缩 + 按边贪心判环',
       subModes: [{ id: 'kruskal', label: 'Kruskal MST' }, { id: 'union-find', label: '并查集路径压缩' }],
-      defaultInput: 'classic5', inputLabel: '图(Kruskal) / 操作串(并查集)',
+      defaultInput: 'network6', inputLabel: '图(Kruskal) / 操作串(并查集)',
       presets: [
+        { label: '6顶点 Kruskal(含判环)', input: 'network6', subMode: 'kruskal' },
         { label: '5顶点 Kruskal', input: 'classic5', subMode: 'kruskal' },
-        { label: '6顶点 Kruskal', input: 'network6', subMode: 'kruskal' },
         { label: '长链路径压缩', input: 'U:4-3, U:3-2, U:2-1, U:1-0, F:4, U:5-3, F:5', subMode: 'union-find' }
       ],
       build: buildKruskal

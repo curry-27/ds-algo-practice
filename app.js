@@ -17,6 +17,13 @@
     return escHtml(text).replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
   }
 
+  function formatAiRichText(text) {
+    return escHtml(text)
+      .replace(/^#{1,6}\s*/gm, '')
+      .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`\n]+?)`/g, '<code class="inline-code">$1</code>');
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = $('toastBox');
@@ -934,11 +941,14 @@
     mode: 'choice', // choice | self
     useDynamic: true,
     history: [],
+    historyAnswers: {}, // histIdx -> { choiceIdx, selfRight }，回看上一题完整保留作答且不重复计分
     histIdx: -1,
     currentQ: null,
     answered: false,
     retryQueue: null, // 错题重刷队列
-    exam: null        // { questions, idx, answers, remainSec, timer }
+    inRetryBatch: false,
+    exam: null,       // { questions, idx, answers, remainSec, timer }
+    lastExamQuestions: []
   };
 
   function getAllStaticQuestions() {
@@ -974,6 +984,10 @@
       const nextId = practice.retryQueue.shift();
       const q = findQuestionById(nextId);
       if (q) return Object.assign({}, q, { _isRetry: true });
+    }
+    if (practice.inRetryBatch) {
+      practice.inRetryBatch = false;
+      showToast('🎉 本轮错题已全部重刷完毕，已切回自由刷题！');
     }
     practice.retryQueue = null;
 
@@ -1041,6 +1055,7 @@
     const inExam = !!practice.exam;
     $('questionCard').classList.remove('hidden');
     $('examResultCard').classList.add('hidden');
+    $('btnShowHint').classList.toggle('hidden', inExam);
 
     if (inExam) {
       $('examProgressText').textContent = `第 ${practice.exam.idx + 1} / ${practice.exam.questions.length} 题`;
@@ -1066,6 +1081,7 @@
     const optWrap = $('qOptions');
     const selfBox = $('qSelfBox');
     const keys = ['A', 'B', 'C', 'D'];
+    const savedHist = !inExam ? practice.historyAnswers[practice.histIdx] : null;
 
     if (practice.mode === 'choice' || inExam) {
       optWrap.classList.remove('hidden');
@@ -1079,13 +1095,34 @@
       `).join('');
       if (inExam && prevPick != null) {
         const pickedBtn = optWrap.querySelector(`.opt-btn[data-idx="${prevPick}"]`);
-        if (pickedBtn) pickedBtn.style.borderColor = 'var(--accent)';
+        if (pickedBtn) {
+          pickedBtn.style.borderColor = 'var(--accent)';
+          pickedBtn.style.background = 'var(--accent-soft)';
+        }
+      } else if (!inExam && savedHist && savedHist.choiceIdx != null) {
+        // 回看已答历史题：还原高亮与解析，禁止重复计分
+        practice.answered = true;
+        const isRight = savedHist.choiceIdx === q.answer;
+        optWrap.querySelectorAll('.opt-btn').forEach(b => {
+          const bi = Number(b.dataset.idx);
+          b.disabled = true;
+          if (bi === q.answer) b.classList.add('correct');
+          else if (bi === savedHist.choiceIdx && !isRight) b.classList.add('wrong');
+        });
+        showExplanation(q, isRight ? '✔ 已作答：正确' : '✘ 已作答：有误');
       }
     } else {
       optWrap.classList.add('hidden');
       selfBox.classList.remove('hidden');
-      $('btnRevealSelf').classList.remove('hidden');
-      $('selfJudgeBtns').classList.add('hidden');
+      if (savedHist && savedHist.selfRight != null) {
+        practice.answered = true;
+        $('btnRevealSelf').classList.add('hidden');
+        $('selfJudgeBtns').classList.add('hidden');
+        showExplanation(q, savedHist.selfRight ? '✔ 已自评：算对了' : '✘ 已自评：算错了');
+      } else {
+        $('btnRevealSelf').classList.remove('hidden');
+        $('selfJudgeBtns').classList.add('hidden');
+      }
     }
   }
 
@@ -1187,6 +1224,7 @@
 
     if (practice.answered) return;
     practice.answered = true;
+    practice.historyAnswers[practice.histIdx] = { choiceIdx: idx };
     const isRight = idx === q.answer;
     document.querySelectorAll('#qOptions .opt-btn').forEach(b => {
       const bi = Number(b.dataset.idx);
@@ -1200,6 +1238,7 @@
 
   // 限时模考
   function startExam() {
+    if (practice.exam && practice.exam.timer) clearInterval(practice.exam.timer);
     const all = getAllStaticQuestions().slice();
     for (let i = all.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -1243,6 +1282,7 @@
     if (!practice.exam) return;
     clearInterval(practice.exam.timer);
     const { questions, answers } = practice.exam;
+    practice.lastExamQuestions = questions.slice();
     let rightCnt = 0;
     const keys = ['A', 'B', 'C', 'D'];
 
@@ -1259,6 +1299,7 @@
             ${ok ? '✔ 正确' : `✘ 你的选择：${userAns == null ? '未答' : keys[userAns]} ｜ 正确答案：${keys[q.answer]}（已入错题本）`}
           </div>
           <div style="font-size:12.5px;color:var(--muted);">${formatRichText(q.explanation)}</div>
+          ${q.animLink ? `<div><button class="mini-btn active" data-exam-anim="${i}">🎬 在动画中演示这题</button></div>` : ''}
         </div>`;
     });
 
@@ -1563,7 +1604,7 @@
         { role: 'system', content: '你是耐心的考研 408 数据结构助教，请用通俗直观的语言分步讲解题目，并提醒一个初学者最容易掉进的坑。' },
         { role: 'user', content: `题目：${q.stem}\n选项：${q.options.join(' | ')}\n标准解析：${q.explanation}` }
       ]);
-      box.textContent = reply;
+      box.innerHTML = formatAiRichText(reply);
     } catch (e) {
       box.textContent = '请求失败：' + e.message;
     }
@@ -1585,27 +1626,44 @@
         if (r < minRate) { minRate = r; weakCat = c; }
       }
     });
+    const recentWrongSubs = store.wrongIds.slice(0, 4)
+      .map(id => findQuestionById(id))
+      .filter(Boolean)
+      .map(q => q.sub)
+      .filter(Boolean);
+    const wrongHint = recentWrongSubs.length ? `，重点针对用户近期易错考点：${Array.from(new Set(recentWrongSubs)).join('、')}` : '';
+
     const btn = $('btnAiGenWeak');
     btn.disabled = true;
     btn.textContent = 'AI 出题中...';
     try {
       const raw = await callUnifiedAI([
-        { role: 'system', content: '你是考研408数据结构命题专家。只输出纯JSON数组（不要Markdown代码块），包含2道单项选择题，格式：[{"sub":"考点","diff":"提高","stem":"题干","options":["A项","B项","C项","D项"],"answer":0,"hint":"提示","explanation":"详细解析","pitfall":"易错点"}]' },
-        { role: 'user', content: `请围绕【${catLabel(weakCat)}】生成 2 道高质量 408 风格新题，确保答案精确无误。` }
+        { role: 'system', content: '你是考研408数据结构命题专家。只输出纯JSON数组（不要Markdown代码块），包含2道单项选择题，格式：[{"sub":"考点","diff":"提高","stem":"题干","options":["选项1","选项2","选项3","选项4"],"answer":0,"hint":"提示","explanation":"详细解析","pitfall":"易错点"}]。选项不要带A./B.前缀。' },
+        { role: 'user', content: `请围绕【${catLabel(weakCat)}】生成 2 道高质量 408 风格新题${wrongHint}，确保答案精确无误。` }
       ]);
       const jsonMatch = raw.match(/\[[\s\S]*\]/);
       const arr = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
       let added = 0;
       arr.forEach(item => {
         if (item && item.stem && Array.isArray(item.options) && item.options.length === 4) {
+          const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
+          // 随机打乱 4 个选项顺序并重算 answer，防止 AI 总是把正确答案放 A
+          const pairs = item.options.map((text, idx) => ({
+            text: String(text || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+            isAns: idx === origAns
+          }));
+          for (let i = pairs.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = pairs[i]; pairs[i] = pairs[j]; pairs[j] = tmp;
+          }
           store.customQuestions.unshift({
             id: 'ai-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
             cat: weakCat,
             sub: item.sub || 'AI 针对加题',
             diff: item.diff || '提高',
-            stem: item.stem,
-            options: item.options,
-            answer: Number(item.answer) || 0,
+            stem: String(item.stem).trim(),
+            options: pairs.map(p => p.text),
+            answer: Math.max(0, pairs.findIndex(p => p.isAns)),
             hint: item.hint || '',
             explanation: item.explanation || '',
             pitfall: item.pitfall || ''
@@ -1616,6 +1674,8 @@
       if (added > 0) {
         saveStore();
         updatePracticeStats();
+        practice.history.push(store.customQuestions[0]);
+        practice.histIdx = practice.history.length - 1;
         renderCurrentQuestion(store.customQuestions[0]);
         showToast(`AI 已针对【${catLabel(weakCat)}】新出 ${added} 道题并入库！`);
       } else {
@@ -1706,6 +1766,9 @@
     $('btnScratchClose').onclick = () => $('scratchModal').classList.add('hidden');
     $('btnScratchClear').onclick = () => { scratch.strokes = []; redrawScratch(); };
     $('btnScratchUndo').onclick = () => { scratch.strokes.pop(); redrawScratch(); };
+    window.addEventListener('resize', () => {
+      if (!$('scratchModal').classList.contains('hidden')) resizeScratchCanvas();
+    });
     document.querySelectorAll('.color-dot').forEach(dot => {
       dot.onclick = () => {
         scratch.color = dot.dataset.color;
@@ -1749,7 +1812,7 @@
       } else if (animState.algoId === 'kruskal') {
         $('animInputMain').value = animState.subMode === 'union-find'
           ? 'U:4-3, U:3-2, U:2-1, U:1-0, F:4, U:5-3, F:5'
-          : 'classic5';
+          : 'network6';
       }
       rebuildAnimSteps();
     };
@@ -1835,8 +1898,10 @@
       if (!btn) return;
       practice.cat = btn.dataset.cat;
       practice.retryQueue = null;
+      practice.inRetryBatch = false;
       document.querySelectorAll('#qCatRow .chip-btn').forEach(b => b.classList.toggle('active', b === btn));
       practice.history = [];
+      practice.historyAnswers = {};
       practice.histIdx = -1;
       loadNextQuestion();
     };
@@ -1847,6 +1912,7 @@
       practice.diff = btn.dataset.diff;
       document.querySelectorAll('#qDiffGroup .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
       practice.history = [];
+      practice.historyAnswers = {};
       practice.histIdx = -1;
       loadNextQuestion();
     };
@@ -1869,6 +1935,12 @@
       loadNextQuestion();
     };
     $('btnRetryExam').onclick = startExam;
+    $('examReviewList').onclick = e => {
+      const btn = e.target.closest('[data-exam-anim]');
+      if (!btn) return;
+      const q = practice.lastExamQuestions[Number(btn.dataset.examAnim)];
+      if (q && q.animLink) jumpToAnimation(q.animLink);
+    };
 
     $('qOptions').onclick = e => {
       const btn = e.target.closest('.opt-btn');
@@ -1884,6 +1956,7 @@
     $('btnSelfRight').onclick = () => {
       if (practice.answered) return;
       practice.answered = true;
+      practice.historyAnswers[practice.histIdx] = { selfRight: true };
       recordOutcome(practice.currentQ, true);
       $('selfJudgeBtns').classList.add('hidden');
       showToast('已记录：算对了！');
@@ -1891,6 +1964,7 @@
     $('btnSelfWrong').onclick = () => {
       if (practice.answered) return;
       practice.answered = true;
+      practice.historyAnswers[practice.histIdx] = { selfRight: false };
       recordOutcome(practice.currentQ, false);
       $('selfJudgeBtns').classList.add('hidden');
       showToast('已记入错题本，考前重点复习！');
@@ -1939,8 +2013,10 @@
       const cat = btn.dataset.goCat;
       practice.cat = cat;
       practice.retryQueue = null;
+      practice.inRetryBatch = false;
       document.querySelectorAll('#qCatRow .chip-btn').forEach(b => b.classList.toggle('active', b.dataset.cat === cat));
       practice.history = [];
+      practice.historyAnswers = {};
       practice.histIdx = -1;
       switchView('practice');
       loadNextQuestion();
@@ -1957,7 +2033,9 @@
     $('btnRetryWrongAll').onclick = () => {
       if (!store.wrongIds.length) { showToast('错题本是空的'); return; }
       practice.retryQueue = store.wrongIds.slice();
+      practice.inRetryBatch = true;
       practice.history = [];
+      practice.historyAnswers = {};
       practice.histIdx = -1;
       switchView('practice');
       loadNextQuestion();
@@ -2129,8 +2207,12 @@
     selectAlgorithm('linked-list');
     updatePracticeStats();
 
-    // 仅在 HTTP/HTTPS 环境下注册离线 Service Worker（支持 iPhone PWA 断网秒开）
+    // 仅在 HTTP/HTTPS 环境下注册离线 Service Worker（支持 iPhone PWA 断网秒开与新版提示）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) showToast('✨ 已更新到最新版本，刷新即可体验');
+      });
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   }
