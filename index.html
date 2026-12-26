@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d9488" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="数据结构动画" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="app_icon.png" />
+  <link rel="apple-touch-icon" href="app_icon.png" />
+  <title>数据结构与算法 · 动画刷题助手</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== 顶部栏 ==================== -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+            <line x1="16" y1="8" x2="8" y2="22" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="16" y1="8" x2="24" y2="22" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="16" cy="8" r="4" fill="currentColor"/>
+            <circle cx="8" cy="22" r="4" fill="currentColor"/>
+            <circle cx="24" cy="22" r="4" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">数据结构 · 动画刷题助手</div>
+          <div class="brand-sub" id="brandSub">15套单步动画 · 85+408题库 · 离线可用</div>
+        </div>
+      </div>
+
+      <nav class="desktop-tabs" id="desktopTabs" aria-label="主导航">
+        <button class="nav-tab active" data-view="animate">动画演示</button>
+        <button class="nav-tab" data-view="practice">408 刷题</button>
+        <button class="nav-tab" data-view="review">错题统计 <span class="badge-pill" id="wrongBadgeDesktop">0</span></button>
+        <button class="nav-tab" data-view="templates">代码模板</button>
+        <button class="nav-tab" data-view="settings">题库设置</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="util-btn" id="btnScratchOpen" title="打开手写草稿板（画树/画指针）">草稿板</button>
+        <button class="util-btn" id="btnThemeToggle" title="切换深色/浅色护眼模式">深色</button>
+      </div>
+    </header>
+
+    <!-- ==================== 视图 1：单步动画演示 ==================== -->
+    <main class="view-panel active" id="view-animate">
+      <!-- 分类与算法选择条 -->
+      <section class="card compact-card">
+        <div class="pill-row" id="animCatRow">
+          <button class="chip-btn active" data-cat="all">全部 (15)</button>
+          <button class="chip-btn" data-cat="linear">线性表/串</button>
+          <button class="chip-btn" data-cat="stack">栈和队列</button>
+          <button class="chip-btn" data-cat="tree">树和堆</button>
+          <button class="chip-btn" data-cat="sort">排序查找</button>
+          <button class="chip-btn" data-cat="graph">图论进阶</button>
+        </div>
+        <div class="algo-strip" id="algoStrip"></div>
+      </section>
+
+      <!-- 当前算法子模式 + 折叠式改数据抽屉（手机端省出整块屏幕给画布！） -->
+      <section class="card compact-card">
+        <div class="algo-head-row">
+          <div>
+            <h2 class="algo-title" id="animTitle">单链表插删</h2>
+            <p class="algo-subtitle" id="animSubtitle">指针先接后继防断链</p>
+          </div>
+          <div class="algo-head-actions">
+            <button class="mini-btn" id="btnToggleDataDrawer">⚙ 改数据 / 预设</button>
+            <button class="mini-btn" id="btnQuickRandom" title="随机换一组新数据">🎲 随机</button>
+          </div>
+        </div>
+
+        <div class="seg-bar submode-row" id="animSubModes"></div>
+
+        <div class="data-drawer hidden" id="animDataDrawer">
+          <div class="preset-row" id="animPresets"></div>
+
+          <div class="input-grid" id="animInputRow">
+            <div class="input-field grow" id="fieldMainWrap">
+              <label for="animInputMain" id="animInputLabel">输入数据</label>
+              <input type="text" id="animInputMain" placeholder="用逗号分隔数据" />
+              <select id="animInputSelect" class="hidden"></select>
+            </div>
+            <div class="input-field small hidden" id="fieldExtra1Wrap">
+              <label for="animExtra1" id="animExtra1Label">参数1</label>
+              <input type="text" id="animExtra1" />
+            </div>
+            <div class="input-field small hidden" id="fieldExtra2Wrap">
+              <label for="animExtra2" id="animExtra2Label">参数2</label>
+              <input type="text" id="animExtra2" />
+            </div>
+            <div class="input-actions">
+              <button class="btn btn-primary" id="btnAnimRun">应用数据</button>
+              <button class="btn btn-ghost" id="btnAnimRandom" title="随机换一组数据">随机</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 画布 + 同屏代码条 + 播放控制 + 完整同步代码 -->
+      <div class="anim-workspace">
+        <section class="card stage-card">
+          <div class="stage-meta-bar">
+            <span class="step-counter" id="animStepCounter">第 1 / 1 步</span>
+            <div class="complexity-tags" id="animComplexityTags"></div>
+          </div>
+
+          <!-- 核心矢量画布 -->
+          <div class="svg-stage-wrap" id="svgStageWrap">
+            <svg id="animSvg" viewBox="0 0 640 270" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+
+          <!-- 手机同屏当前执行代码条（不用往下翻也能看到正在跑哪行 C++！） -->
+          <div class="live-code-bar" id="liveCodeBar">
+            <span class="live-line-badge" id="liveLineBadge">L1</span>
+            <code class="live-code-text" id="liveCodeText">// 准备就绪</code>
+          </div>
+
+          <!-- 附加数据条（如：排序每趟记录、哈夫曼编码表、Dijkstra/Prim 距离表） -->
+          <div class="stage-extra-box hidden" id="stageExtraBox"></div>
+
+          <!-- 当前步骤讲解与变量监视 -->
+          <div class="step-explain-box">
+            <div class="step-explain-text" id="animStepDesc">准备就绪，点击「下一步」或「播放」开始演示。</div>
+            <div class="var-chips" id="animVarChips"></div>
+          </div>
+
+          <!-- 进度条与播放控制 -->
+          <div class="player-bar">
+            <input type="range" id="animSlider" min="0" max="0" value="0" class="step-slider" aria-label="步骤进度条" />
+            <div class="player-controls">
+              <div class="player-btns">
+                <button class="ctrl-btn" id="btnFirst" title="回到第1步">⏮</button>
+                <button class="ctrl-btn" id="btnPrev" title="上一步 (←)">◀ 上步</button>
+                <button class="ctrl-btn ctrl-play" id="btnPlay" title="自动播放/暂停 (空格)">▶ 播放</button>
+                <button class="ctrl-btn" id="btnNext" title="下一步 (→)">下步 ▶</button>
+                <button class="ctrl-btn" id="btnLast" title="跳到最后一步">⏭</button>
+              </div>
+              <div class="speed-group" id="speedGroup">
+                <button class="speed-btn" data-ms="1400">慢</button>
+                <button class="speed-btn active" data-ms="800">中</button>
+                <button class="speed-btn" data-ms="350">快</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 同步高亮 C++ 代码栏 -->
+        <aside class="card code-card">
+          <div class="code-card-head">
+            <span class="code-card-title">C++ 核心代码（同步高亮）</span>
+            <button class="mini-btn" id="btnCopyAnimCode">复制</button>
+          </div>
+          <div class="code-lines" id="animCodeLines"></div>
+          <div class="exam-tip-box" id="animExamTip"></div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ==================== 视图 2：408 刷题与模考 ==================== -->
+    <main class="view-panel" id="view-practice">
+      <!-- 顶部统计条 -->
+      <div class="stats-grid">
+        <div class="stat-box"><span>已刷题数</span><strong id="statTotal">0</strong></div>
+        <div class="stat-box"><span>总正确率</span><strong id="statRate">--</strong></div>
+        <div class="stat-box"><span>当前连胜</span><strong id="statStreak">0</strong></div>
+        <div class="stat-box"><span>内置题库</span><strong id="statBank">0 题</strong></div>
+      </div>
+
+      <!-- 模考状态横幅（平时隐藏） -->
+      <div class="exam-banner hidden" id="examBanner">
+        <div class="exam-banner-left">
+          <span class="exam-tag">限时模考中</span>
+          <strong id="examProgressText">第 1 / 10 题</strong>
+          <span class="exam-timer" id="examTimer">15:00</span>
+        </div>
+        <button class="btn btn-danger-soft" id="btnQuitExam">提前交卷</button>
+      </div>
+
+      <!-- 筛选与模式栏 -->
+      <section class="card compact-card" id="practiceFilterCard">
+        <div class="pill-row" id="qCatRow"></div>
+        <div class="practice-switches">
+          <div class="seg-bar" id="qDiffGroup">
+            <button class="seg-btn active" data-diff="all">全部难度</button>
+            <button class="seg-btn" data-diff="基础">基础</button>
+            <button class="seg-btn" data-diff="提高">提高</button>
+          </div>
+          <div class="seg-bar" id="qModeGroup">
+            <button class="seg-btn active" data-mode="choice">选项速刷</button>
+            <button class="seg-btn" data-mode="self">手算自测</button>
+          </div>
+          <label class="toggle-check">
+            <input type="checkbox" id="chkDynamicQ" checked />
+            <span>穿插随机参数新题</span>
+          </label>
+          <button class="btn btn-outline-primary" id="btnStartExam">开始 10 题限时模考</button>
+          <button class="btn btn-ghost" id="btnAiGenWeak" title="按你的错题/薄弱点用 AI 生成 2 道新题并入库">🤖 AI 按错题加新题</button>
+        </div>
+      </section>
+
+      <!-- 题目主卡片 -->
+      <article class="card question-card" id="questionCard">
+        <div class="q-top">
+          <div class="q-tags">
+            <span class="tag tag-primary" id="qCatTag">分类</span>
+            <span class="tag tag-soft" id="qSubTag">考点</span>
+            <span class="tag tag-outline" id="qDiffTag">基础</span>
+            <span class="tag tag-dyn hidden" id="qDynTag">动态新题</span>
+            <span class="tag tag-wrong hidden" id="qRetryTag">错题重刷中</span>
+          </div>
+          <div class="q-top-actions">
+            <button class="mini-btn" id="btnToggleWrong">+ 错题本</button>
+            <button class="mini-btn" id="btnToggleFav">☆ 收藏</button>
+            <button class="mini-btn" id="btnShowHint">提示</button>
+          </div>
+        </div>
+
+        <div class="q-stem" id="qStem">加载题目中...</div>
+
+        <div class="q-hint hidden" id="qHintBox"></div>
+
+        <!-- 选项模式 -->
+        <div class="q-options" id="qOptions"></div>
+
+        <!-- 手算自测模式 -->
+        <div class="self-mode-box hidden" id="qSelfBox">
+          <p class="muted-text">先在脑子里推演或点右上角「草稿板」手算，写完再核对答案：</p>
+          <button class="btn btn-primary" id="btnRevealSelf">查看参考答案与解析</button>
+          <div class="self-judge hidden" id="selfJudgeBtns">
+            <span>刚才手算对了吗？</span>
+            <button class="btn btn-success" id="btnSelfRight">算对了</button>
+            <button class="btn btn-danger" id="btnSelfWrong">算错了（记入错题）</button>
+          </div>
+        </div>
+
+        <!-- 解析区 -->
+        <div class="q-explain hidden" id="qExplainBox">
+          <div class="explain-head" id="qExplainHead">解析</div>
+          <div class="explain-body" id="qExplainBody"></div>
+          <div class="pitfall-box" id="qPitfallBox"></div>
+          <div class="explain-actions">
+            <button class="btn btn-anim-jump hidden" id="btnJumpAnim">🎬 在动画中演示这题</button>
+            <button class="btn btn-ghost hidden" id="btnAiExplain">AI 深度答疑</button>
+          </div>
+          <div class="ai-answer-box hidden" id="qAiAnswerBox"></div>
+        </div>
+
+        <div class="q-footer">
+          <button class="btn btn-ghost" id="btnPrevQ">上一题</button>
+          <button class="btn btn-primary" id="btnNextQ">下一题 ▶</button>
+        </div>
+      </article>
+
+      <!-- 模考结算卡片 -->
+      <section class="card hidden" id="examResultCard">
+        <h3 class="section-title">限时模考成绩单</h3>
+        <div class="exam-score-summary" id="examScoreSummary"></div>
+        <div class="exam-review-list" id="examReviewList"></div>
+        <div class="q-footer">
+          <button class="btn btn-primary" id="btnBackPractice">返回自由刷题</button>
+          <button class="btn btn-outline-primary" id="btnRetryExam">再考一套</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 视图 3：章节掌握度与错题本 ==================== -->
+    <main class="view-panel" id="view-review">
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">各章掌握度一览</h3>
+            <p class="muted-text">刷题越多，这里越准；薄弱章节可以直接点按钮专项攻克。</p>
+          </div>
+        </div>
+        <div class="mastery-list" id="masteryList"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head wrap">
+          <div class="seg-bar" id="reviewTabGroup">
+            <button class="seg-btn active" data-tab="wrong">错题本 (<span id="wrongCountText">0</span>)</button>
+            <button class="seg-btn" data-tab="fav">收藏夹 (<span id="favCountText">0</span>)</button>
+          </div>
+          <div class="review-actions">
+            <button class="btn btn-primary" id="btnRetryWrongAll">重刷全部错题</button>
+            <button class="btn btn-ghost" id="btnExportMd">导出 Markdown 笔记</button>
+          </div>
+        </div>
+        <div class="review-list" id="reviewList"></div>
+      </section>
+    </main>
+
+    <!-- ==================== 视图 4：C++ STL vs 408 代码模板对照本 ==================== -->
+    <main class="view-panel" id="view-templates">
+      <section class="card compact-card">
+        <div class="section-head wrap">
+          <div>
+            <h3 class="section-title">代码模板 & 408 排序速查</h3>
+            <p class="muted-text">刷 PTA/力扣用 STL 最省事，考 408 手写按严蔚敏规范最稳，两套对照着记。</p>
+          </div>
+          <div class="seg-bar" id="tplViewSwitch">
+            <button class="seg-btn active" data-sub="code">STL vs 408 模板</button>
+            <button class="seg-btn" data-sub="sort-table">八大排序速查表</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="tplCodeList" class="tpl-grid"></div>
+
+      <section class="card hidden" id="tplSortTableCard">
+        <h3 class="section-title">408 八大内部排序核心指标速查</h3>
+        <p class="muted-text" style="margin-bottom:10px;">不稳定记忆口诀：<strong>快（快排）、些（希尔）、选（选择）、堆（堆排）</strong>；其余均稳定。</p>
+        <div class="table-scroll">
+          <table class="cheat-table" id="sortCheatTable"></table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 视图 5：题库管理与设置 ==================== -->
+    <main class="view-panel" id="view-settings">
+      <section class="card">
+        <h3 class="section-title">手动录入自己的错题（如 PTA / 期末题）</h3>
+        <div class="form-grid">
+          <div class="form-row-2">
+            <div class="input-field">
+              <label for="addCat">所属章节</label>
+              <select id="addCat">
+                <option value="linear">复杂度与线性表</option>
+                <option value="stack">栈和队列</option>
+                <option value="tree">树、堆与哈夫曼</option>
+                <option value="sort">查找与排序</option>
+                <option value="graph">图与最短路/MST</option>
+              </select>
+            </div>
+            <div class="input-field">
+              <label for="addSub">考点标签</label>
+              <input type="text" id="addSub" placeholder="例如：链表逆置 / 堆插入" />
+            </div>
+          </div>
+          <div class="input-field">
+            <label for="addStem">题干内容</label>
+            <textarea id="addStem" rows="3" placeholder="输入题目描述，可用反引号包裹短代码"></textarea>
+          </div>
+          <div class="form-row-2">
+            <div class="input-field"><label for="addOptA">选项 A</label><input type="text" id="addOptA" /></div>
+            <div class="input-field"><label for="addOptB">选项 B</label><input type="text" id="addOptB" /></div>
+            <div class="input-field"><label for="addOptC">选项 C</label><input type="text" id="addOptC" /></div>
+            <div class="input-field"><label for="addOptD">选项 D</label><input type="text" id="addOptD" /></div>
+          </div>
+          <div class="form-row-2">
+            <div class="input-field">
+              <label for="addAns">正确答案</label>
+              <select id="addAns">
+                <option value="0">A</option>
+                <option value="1">B</option>
+                <option value="2">C</option>
+                <option value="3">D</option>
+              </select>
+            </div>
+            <div class="input-field">
+              <label for="addDiff">难度</label>
+              <select id="addDiff">
+                <option value="基础">基础</option>
+                <option value="提高">提高</option>
+              </select>
+            </div>
+          </div>
+          <div class="input-field">
+            <label for="addExp">解析与易错提醒</label>
+            <textarea id="addExp" rows="2" placeholder="写下解题思路，方便以后复习"></textarea>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="btnSaveCustomQ">保存到本地题库</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 class="section-title">可选：AI 答疑接口配置（不填也能 100% 离线用）</h3>
+        <p class="muted-text">支持任意 OpenAI 兼容接口（如 DeepSeek、通义千问等），密钥仅保存在你的本机浏览器中。</p>
+        <div class="form-grid" style="margin-top:10px;">
+          <div class="input-field">
+            <label for="aiBaseUrl">接口地址 (Base URL)</label>
+            <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" />
+          </div>
+          <div class="form-row-2">
+            <div class="input-field">
+              <label for="aiModel">模型名</label>
+              <input type="text" id="aiModel" placeholder="deepseek-chat" />
+            </div>
+            <div class="input-field">
+              <label for="aiApiKey">API Key</label>
+              <input type="password" id="aiApiKey" placeholder="sk-..." />
+            </div>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="btnSaveAiCfg">保存 AI 配置</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 class="section-title">数据备份与 iPhone 使用说明</h3>
+        <div class="backup-btns">
+          <button class="btn btn-outline-primary" id="btnBackupJson">导出全部进度 (JSON)</button>
+          <label class="btn btn-ghost file-btn">
+            导入恢复进度
+            <input type="file" id="inpRestoreJson" accept=".json" hidden />
+          </label>
+          <button class="btn btn-danger-soft" id="btnResetAll">清空做题统计</button>
+        </div>
+        <div class="guide-box">
+          <strong>如何像原生 App 一样装到 iPhone 桌面：</strong>
+          <ol>
+            <li><strong>最省心（永久离线 App）</strong>：把文件夹里的 <code>web_deploy.zip</code> 拖进 Netlify Drop / Cloudflare Pages 或 GitHub Pages 得到网址，用 iPhone <strong>Safari</strong> 打开 → 点底部「分享」→「添加到主屏幕」，以后断网也能点图标秒开！</li>
+            <li><strong>免部署直接发手机</strong>：直接把 <code>数据结构动画刷题_手机单文件版.html</code> 发到微信/文件 App，用浏览器打开就能离线看全部 12 套动画与刷题。</li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 手机底部固定导航栏 ==================== -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="手机底部导航">
+      <button class="mob-tab active" data-view="animate">
+        <span class="mob-ico">▶</span><span>动画</span>
+      </button>
+      <button class="mob-tab" data-view="practice">
+        <span class="mob-ico">✎</span><span>刷题</span>
+      </button>
+      <button class="mob-tab" data-view="review">
+        <span class="mob-ico">★</span><span>错题</span>
+        <em class="mob-badge hidden" id="wrongBadgeMobile">0</em>
+      </button>
+      <button class="mob-tab" data-view="templates">
+        <span class="mob-ico">{ }</span><span>模板</span>
+      </button>
+      <button class="mob-tab" data-view="settings">
+        <span class="mob-ico">⚙</span><span>设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== 弹出式手写草稿板（支持手指触控画指针/画树） ==================== -->
+  <div class="scratch-modal hidden" id="scratchModal" role="dialog" aria-label="手写草稿板">
+    <div class="scratch-sheet">
+      <div class="scratch-head">
+        <strong>手写草稿板（画指针 / 画二叉树 / 推快排）</strong>
+        <div class="scratch-tools">
+          <button class="color-dot active" data-color="#0f172a" style="background:#0f172a" title="黑色"></button>
+          <button class="color-dot" data-color="#0d9488" style="background:#0d9488" title="青绿"></button>
+          <button class="color-dot" data-color="#dc2626" style="background:#dc2626" title="红色"></button>
+          <button class="color-dot" data-color="#2563eb" style="background:#2563eb" title="蓝色"></button>
+          <button class="mini-btn" id="btnScratchUndo">撤销</button>
+          <button class="mini-btn" id="btnScratchClear">清空</button>
+          <button class="mini-btn" id="btnScratchClose">关闭 ✕</button>
+        </div>
+      </div>
+      <div class="scratch-canvas-wrap">
+        <canvas id="scratchCanvas"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局轻提示 -->
+  <div class="toast hidden" id="toastBox"></div>
+
+  <script src="algorithms.js"></script>
+  <script src="questions.js"></script>
+  <script src="questions_v2.js"></script>
+  <script src="templates.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
