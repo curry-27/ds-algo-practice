@@ -42,6 +42,7 @@
       </nav>
 
       <div class="topbar-actions">
+        <button class="util-btn btn-add-live" id="btnOpenAddModal" title="AI一句话出题 / 批量JSON导入 / 在线题库接入">+ 实时加题</button>
         <button class="util-btn" id="btnScratchOpen" title="打开手写草稿板（画树/画指针）">草稿板</button>
         <button class="util-btn" id="btnThemeToggle" title="切换深色/浅色护眼模式">深色</button>
       </div>
@@ -212,9 +213,13 @@
             <span class="tag tag-soft" id="qSubTag">考点</span>
             <span class="tag tag-outline" id="qDiffTag">基础</span>
             <span class="tag tag-dyn hidden" id="qDynTag">动态新题</span>
+            <span class="tag tag-variant hidden" id="qVariantTag">举一反三变式</span>
+            <span class="tag tag-online hidden" id="qOnlineTag">实时新题</span>
             <span class="tag tag-wrong hidden" id="qRetryTag">错题重刷中</span>
           </div>
           <div class="q-top-actions">
+            <button class="mini-btn btn-variant-chip" id="btnVariantTop" title="按本题完全相同的考点现出一道换数据/换问法的变式题">🔄 举一反三</button>
+            <button class="mini-btn btn-ai-chip" id="btnAiLiveNew" title="围绕当前章节实时生成一道全新题目并入库">✨ 实时新题</button>
             <button class="mini-btn" id="btnToggleWrong">+ 错题本</button>
             <button class="mini-btn" id="btnToggleFav">☆ 收藏</button>
             <button class="mini-btn" id="btnShowHint">提示</button>
@@ -245,6 +250,7 @@
           <div class="explain-body" id="qExplainBody"></div>
           <div class="pitfall-box" id="qPitfallBox"></div>
           <div class="explain-actions">
+            <button class="btn btn-variant" id="btnVariantExplain">🔄 举一反三（再练一道同考点变式）</button>
             <button class="btn btn-anim-jump hidden" id="btnJumpAnim">🎬 在动画中演示这题</button>
             <button class="btn btn-ghost hidden" id="btnAiExplain">AI 深度答疑</button>
           </div>
@@ -325,7 +331,27 @@
     <!-- ==================== 视图 5：题库管理与设置 ==================== -->
     <main class="view-panel" id="view-settings">
       <section class="card">
-        <h3 class="section-title">手动录入自己的错题（如 PTA / 期末题）</h3>
+        <div class="section-head wrap">
+          <div>
+            <h3 class="section-title">1. 联网实时接入在线题库 / 批量扩库</h3>
+            <p class="muted-text">支持从在线 JSON 地址实时拉取新题自动去重合并（内置 10 道 408 进阶扩展题包），也可点右上角「+ 实时加题」用 AI 一句话或批量 JSON 秒入库。</p>
+          </div>
+          <button class="btn btn-outline-primary" id="btnOpenAddModal2">+ 打开三合一实时加题台</button>
+        </div>
+        <div class="form-grid" style="margin-top:8px;">
+          <div class="input-field">
+            <label for="remoteBankUrl">在线题库 JSON 地址（支持默认扩展包、GitHub/Gitee Raw 或任意直链）</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="text" id="remoteBankUrl" value="./remote_bank_sample.json" placeholder="./remote_bank_sample.json 或 https://..." style="flex:1;min-width:200px;" />
+              <button class="btn btn-primary" id="btnPullRemoteBank">⚡ 立即拉取合并新题</button>
+            </div>
+          </div>
+          <div class="muted-text" id="remoteSyncLog">准备就绪：内置进阶扩展包会自动合并，你也可随时粘贴任意 JSON 题库链接实时接入。</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 class="section-title">2. 手动录入自己的单道错题（如 PTA / 期末题）</h3>
         <div class="form-grid">
           <div class="form-row-2">
             <div class="input-field">
@@ -423,7 +449,7 @@
             <li><strong>最省心（永久离线 App）</strong>：用 iPhone <strong>Safari</strong> 打开在线网址 → 点底部「分享」→「添加到主屏幕」，加载一次后断网也能点图标秒开！</li>
             <li><strong>免部署直接发手机</strong>：直接把 <code>数据结构动画刷题_手机单文件版.html</code> 发到微信/文件 App，用浏览器打开就能离线看全部 15 套动画与刷题。</li>
           </ol>
-          <div class="muted-text" style="margin-top:8px;">当前版本：<strong>v2.2</strong>（离线缓存 <code>ds-anim-pwa-v6</code> · 已接入四科三端云同步）</div>
+          <div class="muted-text" style="margin-top:8px;">当前版本：<strong>v2.4</strong>（离线缓存 <code>ds-anim-pwa-v8</code> · 举一反三 + 实时接入新题 + 四科三端云同步）</div>
         </div>
       </section>
     </main>
@@ -466,6 +492,87 @@
       </div>
       <div class="scratch-canvas-wrap">
         <canvas id="scratchCanvas"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 三合一实时加题工作台弹窗（AI一句话出题 + 批量JSON秒入库 + 在线拉取） ==================== -->
+  <div class="scratch-modal hidden" id="liveAddModal" role="dialog" aria-label="实时接入新题工作台">
+    <div class="scratch-sheet live-add-sheet">
+      <div class="scratch-head">
+        <strong>⚡ 实时接入新题（立刻入库开刷 + 自动云同步）</strong>
+        <button class="mini-btn" id="btnLiveAddClose">关闭 ✕</button>
+      </div>
+      <div class="live-add-body">
+        <div class="seg-bar" id="liveAddTabs" style="margin-bottom:12px;">
+          <button class="seg-btn active" data-ltab="ai">✨ AI 一句话实时出题</button>
+          <button class="seg-btn" data-ltab="batch">📋 批量粘贴 JSON 秒入库</button>
+          <button class="seg-btn" data-ltab="url">🌐 在线题库链接接入</button>
+        </div>
+
+        <!-- Tab A：AI 一句话实时出题 -->
+        <div id="livePaneAi" class="form-grid">
+          <p class="muted-text" style="margin:0;">输入你此刻想强化的任意考点（如“AVL删除旋转”、“B+树与B树对比”、“PTA链表快慢指针”），AI 现场命制新题直接写进题库开刷！</p>
+          <div class="form-row-2">
+            <div class="input-field">
+              <label for="liveAiCat">目标章节</label>
+              <select id="liveAiCat">
+                <option value="linear">复杂度与线性表/串</option>
+                <option value="stack">栈和队列</option>
+                <option value="tree" selected>树、AVL、堆与哈夫曼</option>
+                <option value="sort">查找与排序 (含B树/哈希)</option>
+                <option value="graph">图与最短路/MST/关键路径</option>
+              </select>
+            </div>
+            <div class="input-field">
+              <label for="liveAiCount">生成题量</label>
+              <select id="liveAiCount">
+                <option value="1">1 道（最快秒出）</option>
+                <option value="3" selected>3 道（小专题连刷）</option>
+                <option value="5">5 道（深度强化）</option>
+              </select>
+            </div>
+          </div>
+          <div class="input-field">
+            <label for="liveAiTopic">想练的具体知识点 / 薄弱点（可留空按章节出题）</label>
+            <input type="text" id="liveAiTopic" placeholder="例如：KMP nextval 手算 / 红黑树性质 / 关键路径最早最迟时间" />
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="btnRunLiveAi">✨ 立即实时生成并开刷</button>
+          </div>
+          <div class="muted-text" id="liveAiLog"></div>
+        </div>
+
+        <!-- Tab B：批量粘贴 JSON / 免 Key 复制提示词导入 -->
+        <div id="livePaneBatch" class="form-grid hidden">
+          <p class="muted-text" style="margin:0;">没配 API Key 也能无限加题：点「复制 AI 出题提示词」发给豆包 / DeepSeek / ChatGPT，把生成的 JSON 粘到下方即可一键校验并批量入库！</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="mini-btn active" id="btnCopyPromptTpl">📋 复制发给任意 AI 的出题提示词</button>
+            <button class="mini-btn" id="btnFillSampleJson">填入示例 JSON</button>
+            <label class="mini-btn file-btn">📂 导入 .json 题库文件<input type="file" id="inpBatchJsonFile" accept=".json" hidden /></label>
+          </div>
+          <div class="input-field">
+            <label for="liveBatchText">粘贴题目 JSON（支持单题对象或题目数组，自动洗牌选项防全选 A）</label>
+            <textarea id="liveBatchText" rows="7" placeholder='[{"cat":"tree","sub":"AVL树","diff":"提高","stem":"题干...","options":["正确项","干扰1","干扰2","干扰3"],"answer":0,"explanation":"解析..."}]'></textarea>
+          </div>
+          <div>
+            <button class="btn btn-primary" id="btnSubmitLiveBatch">✔ 校验并批量实时入库</button>
+          </div>
+          <div class="muted-text" id="liveBatchLog"></div>
+        </div>
+
+        <!-- Tab C：在线 URL 实时接入 -->
+        <div id="livePaneUrl" class="form-grid hidden">
+          <p class="muted-text" style="margin:0;">填入任意在线 JSON 题库地址（如老师/同学分享的题库直链、GitHub Raw 链接），一键拉取永久存入本机离线可用：</p>
+          <div class="input-field">
+            <label for="liveRemoteUrlModal">在线题库 URL</label>
+            <input type="text" id="liveRemoteUrlModal" value="./remote_bank_sample.json" />
+          </div>
+          <div>
+            <button class="btn btn-primary" id="btnPullRemoteModal">🌐 立即拉取并合并入库</button>
+          </div>
+          <div class="muted-text" id="liveUrlLog"></div>
+        </div>
       </div>
     </div>
   </div>

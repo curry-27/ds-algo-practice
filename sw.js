@@ -1,5 +1,5 @@
 // 数据结构与算法 · 动画刷题助手 PWA 离线缓存服务（零外部依赖，断网也能完整运行）
-const CACHE_NAME = 'ds-anim-pwa-v6';
+const CACHE_NAME = 'ds-anim-pwa-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   './templates.js',
   './cloud_sync.js',
   './app.js',
+  './remote_bank_sample.json',
   './manifest.json',
   './app_icon.png'
 ];

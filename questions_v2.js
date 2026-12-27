@@ -648,16 +648,148 @@
     };
   }
 
-  // 包装原 generateDynamicQuestion，把 9 类动态出题器全部接进来！
+  // 新动态题 10：KMP 1-indexed next 数组手算（带动画直达！）
+  function genKmpNextQ() {
+    const patterns = ['ABABAAAB', 'ABCABCA', 'AABAAAB', 'ABAABCAB', 'ABACABAB', 'AAABAAA', 'ABABACAB'];
+    const pat = patterns[randInt(0, patterns.length - 1)];
+    const m = pat.length;
+    const nxt0 = new Array(m).fill(0);
+    nxt0[0] = -1;
+    let i = 0, k = -1;
+    while (i < m - 1) {
+      if (k === -1 || pat[i] === pat[k]) { i++; k++; nxt0[i] = k; }
+      else k = nxt0[k];
+    }
+    const nxt1 = nxt0.map(v => v + 1);
+    const ansStr = nxt1.join(' ');
+    const d1 = nxt1.slice(); d1[m - 1] = Math.max(1, (d1[m - 1] % 3) + 1); if (d1.join(' ') === ansStr) d1[m - 2] += 1;
+    const d2 = nxt1.slice(); d2[Math.floor(m / 2)] += 1;
+    const d3 = nxt0.map(v => Math.max(0, v)).join(' ');
+    const { options, answer } = makeChoices(ansStr, [d1.join(' '), d2.join(' '), d3]);
+    return {
+      id: 'dyn-kmp-' + Date.now() + '-' + randInt(10, 99),
+      cat: 'linear', sub: 'KMP next数组', diff: '提高', dynamic: true,
+      stem: `【同考点变式】模式串 \`${pat}\`（下标从 1 开始）对应的 408 教材 \`next\` 数组为：`,
+      options, answer,
+      hint: '1-indexed 的前两位固定是 0 1；也可先算 0-indexed 前缀表再全体 +1。',
+      explanation: `模式串 ${pat} 的 0-indexed next 为 [${nxt0.join(', ')}]，整体 +1 得 1-indexed next 数组：${ansStr}。点下方按钮直接单步看推导！`,
+      pitfall: '看清下标从 1 起（首位 0，次位 1）还是从 0 起（首位 -1，次位 0）！',
+      animLink: { id: 'kmp', subMode: 'next', input: pat }
+    };
+  }
+
+  // 新动态题 11：前序 + 中序 推导 后序遍历（带动画直达！）
+  function genTreeOrderDeduceQ() {
+    const shapes = [
+      ['A', 'B', 'C', 'D', '#', 'E', 'F'],
+      ['A', 'B', 'C', '#', 'D', 'E', 'F'],
+      ['A', 'B', 'C', 'D', 'E', 'F', '#'],
+      ['P', 'Q', 'R', 'S', 'T', '#', 'U'],
+      ['M', 'N', 'K', '#', 'L', 'X', 'Y']
+    ];
+    const lvl = shapes[randInt(0, shapes.length - 1)];
+    const pre = [], ino = [], post = [];
+    function walk(idx) {
+      if (idx >= lvl.length || lvl[idx] === '#') return;
+      pre.push(lvl[idx]);
+      walk(2 * idx + 1);
+      ino.push(lvl[idx]);
+      walk(2 * idx + 2);
+      post.push(lvl[idx]);
+    }
+    walk(0);
+    const ansStr = post.join(' ');
+    const d1 = post.slice(); const t1 = d1[0]; d1[0] = d1[1]; d1[1] = t1;
+    const d2 = post.slice(); const t2 = d2[2]; d2[2] = d2[3]; d2[3] = t2;
+    const d3 = ino.slice().reverse();
+    const { options, answer } = makeChoices(ansStr, [d1.join(' '), d2.join(' '), d3.join(' ')]);
+    return {
+      id: 'dyn-trd-' + Date.now() + '-' + randInt(10, 99),
+      cat: 'tree', sub: '二叉树遍历推导', diff: '基础', dynamic: true,
+      stem: `【同考点变式】已知某二叉树的前序遍历为 \`${pre.join(' ')}\`，中序遍历为 \`${ino.join(' ')}\`，则其后序遍历序列是：`,
+      options, answer,
+      hint: `前序首元素 ${pre[0]} 是整棵树的根，用它在中序里切开左子树和右子树！`,
+      explanation: `由前序定根 (${pre[0]})、中序分左右子树递归还原，可得后序遍历（左-右-根）为：${ansStr}。点下方按钮直接看这棵树的后序遍历动画！`,
+      pitfall: '后序遍历最后一个结点永远是整棵树的根结点！可先用这一条秒排干扰项。',
+      animLink: { id: 'tree-traversal', subMode: 'postorder', input: lvl.join(', ') }
+    };
+  }
+
+  // 新动态题 12：希尔排序第一趟 (d = n/2) 结果（带动画直达！）
+  function genShellFirstPassQ() {
+    const set = new Set();
+    while (set.size < 6) set.add(randInt(12, 92));
+    const orig = Array.from(set);
+    const a = orig.slice();
+    const d = 3;
+    for (let i = d; i < a.length; i++) {
+      const tmp = a[i]; let j = i - d;
+      while (j >= 0 && a[j] > tmp) { a[j + d] = a[j]; j -= d; }
+      a[j + d] = tmp;
+    }
+    const ansStr = `[${a.join(', ')}]`;
+    const d1 = orig.slice().sort((x, y) => x - y);
+    const d2 = a.slice(); const t2 = d2[0]; d2[0] = d2[1]; d2[1] = t2;
+    const d3 = a.slice(); const t3 = d3[2]; d3[2] = d3[5]; d3[5] = t3;
+    const { options, answer } = makeChoices(ansStr, [`[${d1.join(', ')}]`, `[${d2.join(', ')}]`, `[${d3.join(', ')}]`]);
+    return {
+      id: 'dyn-sh-' + Date.now() + '-' + randInt(10, 99),
+      cat: 'sort', sub: '希尔排序一趟结果', diff: '提高', dynamic: true,
+      stem: `【同考点变式】对序列 [${orig.join(', ')}] 取增量 \`d = 3\` 执行一趟希尔排序后，结果是：`,
+      options, answer,
+      hint: 'd = 3 把 6 个元素分成 3 对：(下标0,3)、(下标1,4)、(下标2,5)，每对内部升序排列！',
+      explanation: `三组分别比较交换：(a[0],a[3])、(a[1],a[4])、(a[2],a[5]) 组内排成升序，一趟结果为 ${ansStr}。`,
+      pitfall: '希尔排序是按步长 d 跨位置分组插入，不是把前 3 个和后 3 个各排各的！',
+      animLink: { id: 'sorting', subMode: 'shell', input: orig.join(', ') }
+    };
+  }
+
+  // 按给定原题精准生成“离线同考点举一反三变式题”
+  global.DS_QUESTIONS.generateVariantForQuestion = function (q) {
+    if (!q) return null;
+    const s = String((q.sub || '') + ' ' + (q.stem || '')).toLowerCase();
+    let gen = null;
+    if (/kmp|next/.test(s)) gen = genKmpNextQ();
+    else if (/对称矩阵|压缩存储|三角/.test(s)) gen = genSymMatrixQ();
+    else if (/后缀|逆波兰/.test(s)) gen = genPostfixEvalQ();
+    else if (/循环队列/.test(s)) gen = origGen('stack');
+    else if (/出栈|卡特兰|进栈/.test(s)) gen = origGen('stack');
+    else if (/前序.*中序|后序|遍历推导/.test(s)) gen = genTreeOrderDeduceQ();
+    else if (/哈夫曼|wpl|前缀编码/.test(s)) gen = origGen('tree');
+    else if (/堆|top-k|sift/.test(s)) gen = genMaxHeapQ();
+    else if (/完全二叉树|叶子/.test(s)) gen = origGen('tree');
+    else if (/二分|折半/.test(s)) gen = genBinarySearchCmpQ();
+    else if (/希尔/.test(s)) gen = genShellFirstPassQ();
+    else if (/快排|快速排序|枢轴|挖坑/.test(s)) gen = origGen('sort');
+
+    // 确保循环队列/出栈、哈夫曼/完全二叉树精确命中对应题型
+    if (/循环队列/.test(s)) {
+      for (let i = 0; i < 12; i++) { const c = origGen('stack'); if (c && /循环队列/.test(c.sub)) { gen = c; break; } }
+    } else if (/出栈|卡特兰/.test(s)) {
+      for (let i = 0; i < 12; i++) { const c = origGen('stack'); if (c && /出栈/.test(c.sub)) { gen = c; break; } }
+    } else if (/哈夫曼|wpl/.test(s)) {
+      for (let i = 0; i < 12; i++) { const c = origGen('tree'); if (c && /哈夫曼/.test(c.sub)) { gen = c; break; } }
+    } else if (/完全二叉树|叶子/.test(s)) {
+      for (let i = 0; i < 12; i++) { const c = origGen('tree'); if (c && /完全二叉树/.test(c.sub)) { gen = c; break; } }
+    }
+
+    if (gen) {
+      gen.isVariant = true;
+      return gen;
+    }
+    return null;
+  };
+
+  // 包装原 generateDynamicQuestion，把 12 类动态出题器全部接进来！
   const origGen = global.DS_QUESTIONS.generateDynamicQuestion;
   global.DS_QUESTIONS.generateDynamicQuestion = function (cat) {
     const newPool = [];
-    if (cat === 'all' || cat === 'linear') newPool.push(genSymMatrixQ);
+    if (cat === 'all' || cat === 'linear') newPool.push(genSymMatrixQ, genKmpNextQ);
     if (cat === 'all' || cat === 'stack') newPool.push(genPostfixEvalQ);
-    if (cat === 'all' || cat === 'tree') newPool.push(genMaxHeapQ);
-    if (cat === 'all' || cat === 'sort') newPool.push(genBinarySearchCmpQ);
+    if (cat === 'all' || cat === 'tree') newPool.push(genMaxHeapQ, genTreeOrderDeduceQ);
+    if (cat === 'all' || cat === 'sort') newPool.push(genBinarySearchCmpQ, genShellFirstPassQ);
 
-    if (newPool.length && Math.random() < 0.5) {
+    if (newPool.length && Math.random() < 0.55) {
       return newPool[randInt(0, newPool.length - 1)]();
     }
     return origGen(cat) || (newPool.length ? newPool[randInt(0, newPool.length - 1)]() : null);

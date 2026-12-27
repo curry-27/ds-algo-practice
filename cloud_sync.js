@@ -471,7 +471,8 @@
         </div>
         <p class="suite-sync-desc">
           当前软件：<strong>${adapter.appName}</strong>（云端文件 <code>${adapter.fileName}</code>）<br/>
-          高数、英语、C/C++、数据结构共用同一串 GitHub 口令（仅需 <code>gist</code> 权限）。新设备只粘口令即可自动识别存档，离线刷题联网后自动双向合并。
+          高数、英语、C/C++、数据结构共用同一串 GitHub 口令（仅需 <code>gist</code> 权限）。新设备只粘口令即可自动识别存档，离线刷题联网后自动双向合并。<br/>
+          <a href="https://github.com/settings/tokens/new?description=StudySuiteSync&scopes=gist" target="_blank" rel="noopener" style="color:#0d9488;font-weight:700;text-decoration:underline;">👉 点此一键打开 GitHub 口令生成页（已自动预勾 gist 权限）</a>
         </p>
         <div class="suite-sync-field">
           <label for="suiteGhToken">GitHub 同步口令 (Token，仅保存在本机)</label>

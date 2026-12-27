@@ -52,6 +52,7 @@
     favIds: [],
     favSnapshots: {},
     customQuestions: [],
+    remoteBankUrl: './remote_bank_sample.json',
     aiCfg: {
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
       model: 'gemini-2.5-flash',
@@ -1059,6 +1060,8 @@
     $('questionCard').classList.remove('hidden');
     $('examResultCard').classList.add('hidden');
     $('btnShowHint').classList.toggle('hidden', inExam);
+    if ($('btnVariantTop')) $('btnVariantTop').classList.toggle('hidden', inExam);
+    if ($('btnAiLiveNew')) $('btnAiLiveNew').classList.toggle('hidden', inExam);
 
     if (inExam) {
       $('examProgressText').textContent = `第 ${practice.exam.idx + 1} / ${practice.exam.questions.length} 题`;
@@ -1070,7 +1073,9 @@
     $('qCatTag').textContent = catLabel(q.cat);
     $('qSubTag').textContent = q.sub || '考点';
     $('qDiffTag').textContent = q.diff || '基础';
-    $('qDynTag').classList.toggle('hidden', !q.dynamic);
+    $('qDynTag').classList.toggle('hidden', !q.dynamic || !!q.isVariant);
+    if ($('qVariantTag')) $('qVariantTag').classList.toggle('hidden', !q.isVariant);
+    if ($('qOnlineTag')) $('qOnlineTag').classList.toggle('hidden', !(q.isOnline || /^(ai-|rem-|batch-|custom-)/.test(String(q.id || ''))));
     $('qRetryTag').classList.toggle('hidden', !q._isRetry);
 
     $('qStem').innerHTML = formatRichText(q.stem);
@@ -1365,6 +1370,7 @@
           <div style="font-size:12.5px;color:var(--muted);">${formatRichText(q.explanation)}</div>
           <div class="review-item-foot">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="mini-btn btn-variant-chip" data-variant-qid="${escHtml(q.id)}">🔄 举一反三</button>
               ${q.animLink ? `<button class="mini-btn active" data-anim-qid="${escHtml(q.id)}">🎬 看动画</button>` : ''}
             </div>
             <button class="mini-btn" data-remove-id="${escHtml(q.id)}">移出${reviewTab === 'wrong' ? '错题本' : '收藏'}</button>
@@ -1692,6 +1698,306 @@
     }
   }
 
+  // ==================== 举一反三：同考点变式出题（AI 实时命制 + 12类离线参数变式 + 同考点题库三保险） ====================
+  function pickOfflineVariantQuestion(baseQ) {
+    if (!baseQ) return null;
+    // 1. 优先走精确匹配的本地参数化变式出题器（每次数据全新且带精确解析与动画跳转）
+    if (DS_QUESTIONS.generateVariantForQuestion) {
+      const dynVar = DS_QUESTIONS.generateVariantForQuestion(baseQ);
+      if (dynVar) return dynVar;
+    }
+    // 2. 退而在 85+ 静态/自定义题库中寻找相同子考点（或同章同难度）的不同题目
+    const cleanSub = String(baseQ.sub || '').replace(/（.*?）|\(.*?\)/g, '').trim();
+    const all = getAllStaticQuestions().filter(item => item.id !== baseQ.id);
+    const recentIds = new Set(practice.history.slice(-6).map(h => h.id));
+    let matches = all.filter(item => String(item.sub || '').includes(cleanSub) && cleanSub.length >= 2);
+    if (!matches.length) {
+      matches = all.filter(item => item.cat === baseQ.cat && item.diff === baseQ.diff);
+    }
+    if (!matches.length) {
+      matches = all.filter(item => item.cat === baseQ.cat);
+    }
+    if (!matches.length) return null;
+    const fresh = matches.filter(item => !recentIds.has(item.id));
+    const pool = fresh.length ? fresh : matches;
+    const picked = Object.assign({}, pool[Math.floor(Math.random() * pool.length)], { isVariant: true });
+    return picked;
+  }
+
+  function inferAnimLinkFromQuestion(baseQ) {
+    if (baseQ && baseQ.animLink) return baseQ.animLink;
+    const s = String((baseQ && baseQ.sub) || '') + ' ' + String((baseQ && baseQ.stem) || '');
+    if (/单链表|头插/.test(s)) return { id: 'linked-list', subMode: 'insert', input: '10, 20, 30, 40', extra1: '25', extra2: '3' };
+    if (/顺序表/.test(s)) return { id: 'seq-list', subMode: 'insert', input: '12, 25, 38, 50, 64', extra1: '30', extra2: '3' };
+    if (/KMP|next/i.test(s)) return { id: 'kmp', subMode: 'next', input: 'ABAABCAC' };
+    if (/AVL|平衡因子|旋转/i.test(s)) return { id: 'avl', input: '30, 10, 20' };
+    if (/BST|二叉搜索|二叉排序/i.test(s)) return { id: 'bst', subMode: 'build', input: '50, 30, 70, 20, 40, 60, 80, 35' };
+    if (/堆/.test(s)) return { id: 'heap', input: '15, 28, 10, 45, 32, 50, 18' };
+    if (/哈夫曼|WPL/i.test(s)) return { id: 'huffman', input: '2, 3, 5, 7, 11' };
+    if (/快排|快速排序/.test(s)) return { id: 'sorting', subMode: 'quick', input: '49, 38, 65, 97, 76, 13, 27, 49' };
+    if (/二分|折半/.test(s)) return { id: 'binary-search', input: '3, 9, 14, 21, 28, 35, 42, 56, 68, 81', extra1: '35' };
+    if (/Kruskal|并查集/i.test(s)) return { id: 'kruskal', subMode: 'kruskal', input: 'network6' };
+    if (/Dijkstra/i.test(s)) return { id: 'graph-algo', subMode: 'dijkstra', input: 'classic5', extra1: '0' };
+    if (/Prim/i.test(s)) return { id: 'graph-algo', subMode: 'prim', input: 'classic5', extra1: '0' };
+    return null;
+  }
+
+  async function triggerVariantQuestion(sourceQ) {
+    const baseQ = sourceQ || practice.currentQ;
+    if (!baseQ) return;
+    if (currentView !== 'practice') switchView('practice');
+
+    const hasAi = navigator.onLine && store.aiCfg && store.aiCfg.apiKey && store.aiCfg.apiKey.trim().length > 0;
+    if (!hasAi) {
+      const offlineQ = pickOfflineVariantQuestion(baseQ);
+      if (offlineQ) {
+        practice.history.push(offlineQ);
+        practice.histIdx = practice.history.length - 1;
+        renderCurrentQuestion(offlineQ);
+        showToast(`🔄 已为你生成【${baseQ.sub || '同考点'}】举一反三变式题！`);
+      } else {
+        showToast('未找到更多同考点题');
+      }
+      return;
+    }
+
+    const topBtn = $('btnVariantTop');
+    const expBtn = $('btnVariantExplain');
+    if (topBtn) { topBtn.disabled = true; topBtn.textContent = '生成变式中...'; }
+    if (expBtn) { expBtn.disabled = true; expBtn.textContent = '🔄 正在为你现出同考点变式...'; }
+
+    try {
+      const cleanSub = String(baseQ.sub || '核心考点').replace(/（同考点变式）|（举一反三）/g, '').trim();
+      const raw = await callUnifiedAI([
+        {
+          role: 'system',
+          content: '你是考研408数据结构命题专家。请针对给定原题，命制1道【考点完全相同、核心解法一致、但更换具体数据/序列/设问角度】的举一反三变式单选题，绝不照抄原题！严格只输出纯JSON对象（不要Markdown代码块），格式：{"sub":"考点","diff":"基础或提高","stem":"完整题干（代码或序列用反引号包裹）","options":["选项1","选项2","选项3","选项4"],"answer":0,"hint":"一句切入提示","explanation":"严谨分步解析与验算","pitfall":"一句易错提醒"}。选项不要带A./B.前缀。'
+        },
+        {
+          role: 'user',
+          content: `原题章节：${catLabel(baseQ.cat)}\n原题考点：${cleanSub}\n原题难度：${baseQ.diff || '基础'}\n原题题干：${baseQ.stem}\n原题正确项：${baseQ.options[baseQ.answer]}\n原题解析：${baseQ.explanation}\n\n请生成1道高质量同考点举一反三变式题，确保答案经过严密验算无误！`
+        }
+      ]);
+      const objMatch = raw.match(/\{[\s\S]*\}/);
+      const item = JSON.parse(objMatch ? objMatch[0] : raw);
+      if (!item || !item.stem || !Array.isArray(item.options) || item.options.length !== 4) {
+        throw new Error('返回格式不完整');
+      }
+      const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
+      const pairs = item.options.map((text, idx) => ({
+        text: String(text || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+        isAns: idx === origAns
+      }));
+      for (let i = pairs.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = pairs[i]; pairs[i] = pairs[j]; pairs[j] = tmp;
+      }
+      const newQ = {
+        id: 'var-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        cat: baseQ.cat,
+        sub: cleanSub,
+        diff: item.diff || baseQ.diff || '提高',
+        stem: String(item.stem).trim(),
+        options: pairs.map(p => p.text),
+        answer: Math.max(0, pairs.findIndex(p => p.isAns)),
+        hint: item.hint || baseQ.hint || '',
+        explanation: item.explanation || '',
+        pitfall: item.pitfall || baseQ.pitfall || '',
+        isVariant: true,
+        animLink: inferAnimLinkFromQuestion(baseQ)
+      };
+      store.customQuestions.unshift(newQ);
+      saveStore();
+      updatePracticeStats();
+      practice.history.push(newQ);
+      practice.histIdx = practice.history.length - 1;
+      renderCurrentQuestion(newQ);
+      showToast(`🔄 AI 已针对【${cleanSub}】现出一道举一反三新题并入库！`);
+    } catch (e) {
+      const fallbackQ = pickOfflineVariantQuestion(baseQ);
+      if (fallbackQ) {
+        practice.history.push(fallbackQ);
+        practice.histIdx = practice.history.length - 1;
+        renderCurrentQuestion(fallbackQ);
+        showToast('AI 暂忙，已自动用本地引擎生成同考点变式题！');
+      } else {
+        showToast('变式生成失败：' + e.message);
+      }
+    } finally {
+      if (topBtn) { topBtn.disabled = false; topBtn.textContent = '🔄 举一反三'; }
+      if (expBtn) { expBtn.disabled = false; expBtn.textContent = '🔄 举一反三（再练一道同考点变式）'; }
+    }
+  }
+
+  // ==================== 实时接入新题引擎（AI一句话出题 + 批量JSON秒入库 + 在线URL同步） ====================
+  const VALID_CATS = ['linear', 'stack', 'tree', 'sort', 'graph'];
+
+  function sanitizeAndIngestQuestions(rawData, fallbackCat, opts) {
+    const { preserveOrder = false, skipSync = false, markOnline = true } = opts || {};
+    let list = rawData;
+    if (rawData && !Array.isArray(rawData) && Array.isArray(rawData.questions)) {
+      list = rawData.questions;
+    } else if (rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
+      list = [rawData];
+    }
+    if (!Array.isArray(list)) throw new Error('JSON 必须是题目数组 [...] 或单题对象 {...}');
+
+    const existingAll = getAllStaticQuestions();
+    const seenIds = new Set(existingAll.map(q => q.id));
+    const seenStems = new Set(existingAll.map(q => String(q.stem || '').trim()));
+    const added = [];
+
+    list.forEach((item, idx) => {
+      const stem = String((item && (item.stem || item.prompt)) || '').trim();
+      const rawOpts = item && Array.isArray(item.options) ? item.options : null;
+      if (!stem || !rawOpts || rawOpts.length !== 4) return;
+      const itemId = item.id ? String(item.id).trim() : ('batch-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 900));
+      if (seenIds.has(itemId) || seenStems.has(stem)) return;
+
+      const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3
+        ? Number(item.answer)
+        : (Number.isInteger(Number(item.correctIndex)) ? Number(item.correctIndex) : 0);
+
+      let finalOpts, finalAns;
+      if (preserveOrder || itemId.startsWith('rem-')) {
+        finalOpts = rawOpts.map(t => String(t || '').trim());
+        finalAns = origAns;
+      } else {
+        const pairs = rawOpts.map((t, i) => ({
+          text: String(t || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+          isAns: i === origAns
+        }));
+        for (let i = pairs.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = pairs[i]; pairs[i] = pairs[j]; pairs[j] = tmp;
+        }
+        finalOpts = pairs.map(p => p.text);
+        finalAns = Math.max(0, pairs.findIndex(p => p.isAns));
+      }
+
+      const cat = VALID_CATS.includes(item.cat) ? item.cat : (fallbackCat && VALID_CATS.includes(fallbackCat) ? fallbackCat : 'tree');
+      const newQ = {
+        id: itemId,
+        cat,
+        sub: String(item.sub || item.subType || '实时接入新题').trim(),
+        diff: item.diff === '基础' ? '基础' : '提高',
+        stem,
+        options: finalOpts,
+        answer: finalAns,
+        hint: String(item.hint || '').trim(),
+        explanation: String(item.explanation || (Array.isArray(item.steps) ? item.steps.join('\n') : '实时导入题目。')).trim(),
+        pitfall: String(item.pitfall || '').trim(),
+        isOnline: markOnline
+      };
+      newQ.animLink = item.animLink || inferAnimLinkFromQuestion(newQ);
+
+      store.customQuestions.unshift(newQ);
+      seenIds.add(itemId);
+      seenStems.add(stem);
+      added.push(newQ);
+    });
+
+    if (added.length > 0) {
+      saveStore({ skipSync });
+      updatePracticeStats();
+    }
+    return added;
+  }
+
+  async function pullRemoteBank(customUrl, silent, logEl) {
+    const url = String(customUrl || ($('remoteBankUrl') && $('remoteBankUrl').value) || store.remoteBankUrl || './remote_bank_sample.json').trim();
+    if (!url) return;
+    store.remoteBankUrl = url;
+    if ($('remoteBankUrl')) $('remoteBankUrl').value = url;
+    if ($('liveRemoteUrlModal')) $('liveRemoteUrlModal').value = url;
+
+    if (!silent && logEl) logEl.textContent = '正在拉取并校验在线题库 JSON...';
+    try {
+      const fetchUrl = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+      const resp = await fetch(fetchUrl);
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const added = sanitizeAndIngestQuestions(data, 'tree', { preserveOrder: true, skipSync: silent, markOnline: true });
+      const msg = added.length > 0
+        ? `✓ 成功实时接入 ${added.length} 道新题并永久合入本地题库！（当前总题库：${getAllStaticQuestions().length} 题 + 无限随机）`
+        : `✓ 已与题库源同步（源中题目均已在本地题库中，当前共 ${getAllStaticQuestions().length} 题）。`;
+      if (logEl) logEl.textContent = msg;
+      if (!silent) showToast(added.length ? `已实时接入 ${added.length} 道新题！` : '题库已是最新');
+    } catch (e) {
+      if (!silent) {
+        const errMsg = '✘ 拉取失败：' + e.message;
+        if (logEl) logEl.textContent = errMsg;
+        showToast(errMsg);
+      }
+    }
+  }
+
+  async function generateLiveAiNewQuestions(cat, count, topic, logEl) {
+    const targetCat = (cat && cat !== 'all' && VALID_CATS.includes(cat)) ? cat : 'tree';
+    const hasAi = navigator.onLine && store.aiCfg && store.aiCfg.apiKey && store.aiCfg.apiKey.trim().length > 0;
+
+    if (!hasAi) {
+      // 若在刷题卡右上角直接点「✨ 实时新题」但没网/没配Key，自动用本地12类动态引擎秒出一道全新题兜底！
+      if (!logEl) {
+        const dynQ = DS_QUESTIONS.generateDynamicQuestion(practice.cat || 'all');
+        if (dynQ) {
+          if (currentView !== 'practice') switchView('practice');
+          practice.history.push(dynQ);
+          practice.histIdx = practice.history.length - 1;
+          renderCurrentQuestion(dynQ);
+          showToast('✨ 已用本地动态引擎实时生成一道全新参数题！（配好 AI Key 可解锁任意主题 AI 命题）');
+          return;
+        }
+      }
+      if (logEl) logEl.textContent = '提示：请先在「题库设置」页填入你的 Google Gemini（或兼容接口）API Key，或切到第二个标签用「复制提示词 + 粘贴 JSON」免 Key 批量导入！';
+      showToast('请先在设置页填入 API Key，或使用批量 JSON 导入');
+      return;
+    }
+
+    const topicText = topic ? `，具体聚焦考点：【${topic}】` : '';
+    if (logEl) logEl.textContent = `正在让 AI 现场命制 ${count} 道【${catLabel(targetCat)}${topic ? ' · ' + topic : ''}】新题...`;
+    const cardBtn = $('btnAiLiveNew');
+    const modalBtn = $('btnRunLiveAi');
+    if (cardBtn) { cardBtn.disabled = true; cardBtn.textContent = '出题中...'; }
+    if (modalBtn) { modalBtn.disabled = true; modalBtn.textContent = '正在实时命题...'; }
+
+    try {
+      const raw = await callUnifiedAI([
+        {
+          role: 'system',
+          content: `你是考研408与大学数据结构命题专家。严格只输出纯JSON数组（不要Markdown代码块），包含${count}道高质量单项选择题，每题必须严密验算无误！格式：[{"cat":"${targetCat}","sub":"具体考点","diff":"基础或提高","stem":"完整题干（代码或序列用反引号包裹）","options":["正确项","干扰1","干扰2","干扰3"],"answer":0,"hint":"一句提示","explanation":"清晰分步解析","pitfall":"一句易错提醒"}]。选项不要带A./B.前缀。`
+        },
+        {
+          role: 'user',
+          content: `请围绕章节【${catLabel(targetCat)}】${topicText}实时生成 ${count} 道全新的 408 / 期末高频考题！`
+        }
+      ]);
+      const arrMatch = raw.match(/\[[\s\S]*\]/);
+      const parsed = JSON.parse(arrMatch ? arrMatch[0] : raw);
+      const added = sanitizeAndIngestQuestions(parsed, targetCat, { preserveOrder: false, skipSync: false, markOnline: true });
+      if (!added.length) throw new Error('生成的题目与现有题库重复或格式不完整，请再点一次');
+
+      if (logEl) logEl.textContent = `✓ 已实时生成并入库 ${added.length} 道新题！正在切到新题开刷...`;
+      if ($('liveAddModal')) $('liveAddModal').classList.add('hidden');
+      if (currentView !== 'practice') switchView('practice');
+      // 把新生成的题目推进队列连刷
+      const first = added[0];
+      if (added.length > 1) {
+        practice.retryQueue = added.slice(1).map(q => q.id).concat(practice.retryQueue || []);
+      }
+      practice.history.push(first);
+      practice.histIdx = practice.history.length - 1;
+      renderCurrentQuestion(first);
+      showToast(`✨ 已实时接入 ${added.length} 道新题并自动保存！`);
+    } catch (e) {
+      if (logEl) logEl.textContent = '✘ 生成失败：' + e.message;
+      showToast('实时出题失败：' + e.message);
+    } finally {
+      if (cardBtn) { cardBtn.disabled = false; cardBtn.textContent = '✨ 实时新题'; }
+      if (modalBtn) { modalBtn.disabled = false; modalBtn.textContent = '✨ 立即实时生成并开刷'; }
+    }
+  }
+
   // ==================== 手写草稿板（支持鼠标 + iPhone 手指） ====================
   const scratch = {
     color: '#0f172a',
@@ -2008,6 +2314,110 @@
     $('btnNextQ').onclick = loadNextQuestion;
     $('btnPrevQ').onclick = loadPrevQuestion;
     $('btnAiExplain').onclick = requestAiExplain;
+    if ($('btnVariantTop')) $('btnVariantTop').onclick = () => triggerVariantQuestion(practice.currentQ);
+    if ($('btnVariantExplain')) $('btnVariantExplain').onclick = () => triggerVariantQuestion(practice.currentQ);
+    if ($('btnAiLiveNew')) $('btnAiLiveNew').onclick = () => generateLiveAiNewQuestions(practice.cat !== 'all' ? practice.cat : (practice.currentQ && practice.currentQ.cat) || 'tree', 1, '', null);
+
+    // 实时接入新题工作台与远程同步事件
+    const openLiveModal = () => {
+      if ($('liveAiCat') && practice.cat !== 'all') $('liveAiCat').value = practice.cat;
+      $('liveAddModal').classList.remove('hidden');
+    };
+    if ($('btnOpenAddModal')) $('btnOpenAddModal').onclick = openLiveModal;
+    if ($('btnOpenAddModal2')) $('btnOpenAddModal2').onclick = openLiveModal;
+    if ($('btnLiveAddClose')) $('btnLiveAddClose').onclick = () => $('liveAddModal').classList.add('hidden');
+    if ($('liveAddModal')) {
+      $('liveAddModal').addEventListener('click', e => {
+        if (e.target === $('liveAddModal')) $('liveAddModal').classList.add('hidden');
+      });
+    }
+    if ($('liveAddTabs')) {
+      $('liveAddTabs').onclick = e => {
+        const btn = e.target.closest('.seg-btn');
+        if (!btn) return;
+        const tab = btn.dataset.ltab;
+        document.querySelectorAll('#liveAddTabs .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+        $('livePaneAi').classList.toggle('hidden', tab !== 'ai');
+        $('livePaneBatch').classList.toggle('hidden', tab !== 'batch');
+        $('livePaneUrl').classList.toggle('hidden', tab !== 'url');
+      };
+    }
+    if ($('btnRunLiveAi')) {
+      $('btnRunLiveAi').onclick = () => {
+        generateLiveAiNewQuestions($('liveAiCat').value, Number($('liveAiCount').value) || 3, $('liveAiTopic').value.trim(), $('liveAiLog'));
+      };
+    }
+    if ($('btnCopyPromptTpl')) {
+      $('btnCopyPromptTpl').onclick = () => {
+        const tpl = '请帮我命制 5 道大学数据结构 / 考研 408 单项选择题，主题围绕【把这里改成你想练的考点，如：AVL树旋转 / KMP next数组 / B+树 / 关键路径】，严格只输出纯 JSON 数组（不要其它说明文字），格式如下：\n[{"cat":"linear|stack|tree|sort|graph","sub":"简短考点","diff":"基础或提高","stem":"完整题干（代码或序列用反引号包裹）","options":["正确选项","干扰项1","干扰项2","干扰项3"],"answer":0,"hint":"一句提示","explanation":"严谨分步解析","pitfall":"一句易错点提醒"}]';
+        copyText(tpl);
+        $('liveBatchLog').textContent = '✓ 提示词已复制！发给任意 AI（豆包/DeepSeek/ChatGPT）生成 JSON 后粘到下方即可秒导入。';
+      };
+    }
+    if ($('btnFillSampleJson')) {
+      $('btnFillSampleJson').onclick = () => {
+        $('liveBatchText').value = JSON.stringify([
+          {
+            cat: 'tree',
+            sub: '二叉树度与高度',
+            diff: '基础',
+            stem: '一棵高度为 4 的满二叉树（根为第 1 层），共含有多少个结点？',
+            options: ['15 个', '16 个', '7 个', '8 个'],
+            answer: 0,
+            hint: '满二叉树结点总数 = 2^h - 1。',
+            explanation: '高度 h = 4 的满二叉树总结点数 = 2^4 - 1 = 15 个。',
+            pitfall: '看清根是第 1 层还是第 0 层（408 统一规定根为第 1 层）！'
+          }
+        ], null, 2);
+        $('liveBatchLog').textContent = '已填入示例 JSON，点击下方按钮即可实时入库！';
+      };
+    }
+    if ($('inpBatchJsonFile')) {
+      $('inpBatchJsonFile').onchange = e => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = () => {
+          $('liveBatchText').value = r.result || '';
+          $('liveBatchLog').textContent = `已读取文件 ${f.name}，点下方「校验并批量实时入库」即可！`;
+        };
+        r.readAsText(f);
+      };
+    }
+    if ($('btnSubmitLiveBatch')) {
+      $('btnSubmitLiveBatch').onclick = () => {
+        try {
+          const raw = $('liveBatchText').value.trim();
+          if (!raw) { showToast('请先粘贴题目 JSON'); return; }
+          const jsonMatch = raw.match(/(\[[\s\S]*\]|\{[\s\S]*\})/);
+          const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+          const added = sanitizeAndIngestQuestions(parsed, 'tree', { preserveOrder: false, skipSync: false, markOnline: true });
+          if (!added.length) {
+            $('liveBatchLog').textContent = '提示：未发现可新增的题目（可能与现有题库重复，或缺少 4 个选项）。';
+            return;
+          }
+          $('liveBatchText').value = '';
+          $('liveBatchLog').textContent = `✓ 成功批量入库 ${added.length} 道新题！`;
+          $('liveAddModal').classList.add('hidden');
+          if (currentView !== 'practice') switchView('practice');
+          practice.history.push(added[0]);
+          practice.histIdx = practice.history.length - 1;
+          renderCurrentQuestion(added[0]);
+          showToast(`✔ 成功实时导入 ${added.length} 道新题！`);
+        } catch (err) {
+          $('liveBatchLog').textContent = '✘ JSON 格式有误：' + err.message;
+        }
+      };
+    }
+    if ($('remoteBankUrl')) $('remoteBankUrl').value = store.remoteBankUrl || './remote_bank_sample.json';
+    if ($('btnPullRemoteBank')) {
+      $('btnPullRemoteBank').onclick = () => pullRemoteBank($('remoteBankUrl').value, false, $('remoteSyncLog'));
+    }
+    if ($('btnPullRemoteModal')) {
+      $('btnPullRemoteModal').onclick = async () => {
+        await pullRemoteBank($('liveRemoteUrlModal').value, false, $('liveUrlLog'));
+      };
+    }
 
     // 错题统计页事件
     $('masteryList').onclick = e => {
@@ -2047,6 +2457,12 @@
     $('btnExportMd').onclick = exportReviewMarkdown;
 
     $('reviewList').onclick = e => {
+      const varBtn = e.target.closest('[data-variant-qid]');
+      if (varBtn) {
+        const q = findQuestionById(varBtn.dataset.variantQid);
+        if (q) triggerVariantQuestion(q);
+        return;
+      }
       const animBtn = e.target.closest('[data-anim-qid]');
       if (animBtn) {
         const q = findQuestionById(animBtn.dataset.animQid);
@@ -2236,7 +2652,8 @@
             favIds: store.favIds,
             _trFav: H.prepareLocalListTrack(meta, 'fav', store.favIds, x => x),
             favSnapshots: store.favSnapshots,
-            customQuestions: store.customQuestions || []
+            customQuestions: store.customQuestions || [],
+            remoteBankUrl: store.remoteBankUrl || './remote_bank_sample.json'
           };
         },
         importAndMerge(remote, meta, H) {
@@ -2273,6 +2690,11 @@
           updateQuestionActionBtns();
         }
       });
+    }
+
+    // HTTP/HTTPS 环境下后台静默同步一次默认在线扩展题库包（85 -> 95+ 题）
+    if (navigator.onLine && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      pullRemoteBank(store.remoteBankUrl || './remote_bank_sample.json', true, $('remoteSyncLog'));
     }
 
     // 仅在 HTTP/HTTPS 环境下注册离线 Service Worker（支持 iPhone PWA 断网秒开与新版提示）
