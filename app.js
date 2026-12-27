@@ -107,8 +107,11 @@
   }
 
   const store = loadStore();
-  function saveStore() {
+  function saveStore(opts) {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); } catch (e) {}
+    if (!(opts && opts.skipSync) && window.SuiteCloudSync) {
+      window.SuiteCloudSync.notifyLocalChange();
+    }
   }
 
   // ==================== 导航与主题 ====================
@@ -2206,6 +2209,71 @@
     renderTemplatesView();
     selectAlgorithm('linked-list');
     updatePracticeStats();
+
+    if (window.SuiteCloudSync) {
+      window.SuiteCloudSync.register({
+        appId: 'ds_algo',
+        appName: '数据结构与算法 · 动画刷题助手',
+        fileName: 'ds-algo-sync.json',
+        exportPayload(meta, H) {
+          const catCounters = {};
+          Object.keys(store.catStats || {}).forEach(c => {
+            catCounters[c + '_t'] = H.prepareLocalCounter(meta, 'cat_' + c + '_t', store.catStats[c].total);
+            catCounters[c + '_c'] = H.prepareLocalCounter(meta, 'cat_' + c + '_c', store.catStats[c].correct);
+          });
+          return {
+            totalAnswered: store.totalAnswered,
+            totalCorrect: store.totalCorrect,
+            streak: store.streak,
+            _cntTotal: H.prepareLocalCounter(meta, 'total', store.totalAnswered),
+            _cntCorrect: H.prepareLocalCounter(meta, 'correct', store.totalCorrect),
+            catStats: store.catStats,
+            _catCounters: catCounters,
+            wrongIds: store.wrongIds,
+            _trWrong: H.prepareLocalListTrack(meta, 'wrong', store.wrongIds, x => x),
+            wrongSnapshots: store.wrongSnapshots,
+            wrongRightStreak: store.wrongRightStreak || {},
+            favIds: store.favIds,
+            _trFav: H.prepareLocalListTrack(meta, 'fav', store.favIds, x => x),
+            favSnapshots: store.favSnapshots,
+            customQuestions: store.customQuestions || []
+          };
+        },
+        importAndMerge(remote, meta, H) {
+          if (!remote || typeof remote !== 'object') return;
+          store.totalAnswered = H.mergeCounter(meta, 'total', store.totalAnswered, remote._cntTotal, remote.totalAnswered);
+          store.totalCorrect = Math.min(store.totalAnswered, H.mergeCounter(meta, 'correct', store.totalCorrect, remote._cntCorrect, remote.totalCorrect));
+          store.streak = Math.max(store.streak || 0, remote.streak || 0);
+          Object.keys(store.catStats || {}).forEach(c => {
+            const rc = (remote.catStats && remote.catStats[c]) || {};
+            const rcc = remote._catCounters || {};
+            const t = H.mergeCounter(meta, 'cat_' + c + '_t', store.catStats[c].total, rcc[c + '_t'], rc.total);
+            const ok = Math.min(t, H.mergeCounter(meta, 'cat_' + c + '_c', store.catStats[c].correct, rcc[c + '_c'], rc.correct));
+            store.catStats[c] = { total: t, correct: ok };
+          });
+          store.wrongSnapshots = Object.assign({}, remote.wrongSnapshots || {}, store.wrongSnapshots || {});
+          store.favSnapshots = Object.assign({}, remote.favSnapshots || {}, store.favSnapshots || {});
+          store.wrongIds = H.mergeTrackedList(meta, 'wrong', store.wrongIds, remote.wrongIds || [], remote._trWrong, x => x);
+          store.favIds = H.mergeTrackedList(meta, 'fav', store.favIds, remote.favIds || [], remote._trFav, x => x);
+          const mergedStreak = Object.assign({}, remote.wrongRightStreak || {});
+          Object.keys(store.wrongRightStreak || {}).forEach(k => {
+            mergedStreak[k] = Math.max(mergedStreak[k] || 0, store.wrongRightStreak[k] || 0);
+          });
+          store.wrongRightStreak = mergedStreak;
+          const seenQ = new Set((store.customQuestions || []).map(q => q && q.id));
+          (remote.customQuestions || []).forEach(q => {
+            if (q && q.id && !seenQ.has(q.id)) {
+              store.customQuestions.push(q);
+              seenQ.add(q.id);
+            }
+          });
+          saveStore({ skipSync: true });
+          updatePracticeStats();
+          if (currentView === 'review') renderReviewView();
+          updateQuestionActionBtns();
+        }
+      });
+    }
 
     // 仅在 HTTP/HTTPS 环境下注册离线 Service Worker（支持 iPhone PWA 断网秒开与新版提示）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
