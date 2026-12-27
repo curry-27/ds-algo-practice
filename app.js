@@ -109,7 +109,8 @@
 
   const store = loadStore();
   function saveStore(opts) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); } catch (e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); }
+    catch (e) { showToast('进度保存失败，请导出备份并检查浏览器空间'); throw e; }
     if (!(opts && opts.skipSync) && window.SuiteCloudSync) {
       window.SuiteCloudSync.notifyLocalChange();
     }
@@ -982,9 +983,17 @@
     });
   }
 
+  function matchingDynamic() {
+    for (let i = 0; i < 32; i++) {
+      const q = DS_QUESTIONS.generateDynamicQuestion(practice.cat);
+      if (!q || practice.diff === 'all' || practice.diff === q.diff) return q;
+    }
+    return null;
+  }
+
   function pickNextQuestion() {
     // 错题重刷队列优先
-    if (practice.retryQueue && practice.retryQueue.length) {
+    while (practice.retryQueue && practice.retryQueue.length) {
       const nextId = practice.retryQueue.shift();
       const q = findQuestionById(nextId);
       if (q) return Object.assign({}, q, { _isRetry: true });
@@ -995,14 +1004,12 @@
     }
     practice.retryQueue = null;
 
-    // 动态参数随机新题（约 28% 概率穿插）
-    if (practice.useDynamic && practice.diff === 'all' && Math.random() < 0.28) {
-      const dq = DS_QUESTIONS.generateDynamicQuestion(practice.cat);
+    const pool = getFilteredPool();
+    if (practice.useDynamic && (!pool.length || Math.random() < 0.28)) {
+      const dq = matchingDynamic();
       if (dq) return dq;
     }
-
-    const pool = getFilteredPool();
-    if (!pool.length) return getAllStaticQuestions()[0];
+    if (!pool.length) return null;
     const recentIds = practice.history.slice(-8).map(q => q.id);
     const fresh = pool.filter(q => !recentIds.includes(q.id));
     const cand = fresh.length ? fresh : pool;
@@ -1026,6 +1033,11 @@
       return;
     }
     const q = pickNextQuestion();
+    if (!q) {
+      practice.currentQ = null;
+      $('questionCard').classList.add('hidden');
+      return showToast('当前章节与难度暂无题目，请更换筛选条件');
+    }
     practice.history.push(q);
     practice.histIdx = practice.history.length - 1;
     renderCurrentQuestion(q);
@@ -1147,7 +1159,33 @@
     bf.classList.toggle('active', isFav);
   }
 
+  function dueIds() {
+    const plans = store.reviews || {};
+    const due = id => plans[id]?.due || 0;
+    return store.wrongIds.filter(id => due(id) <= Date.now() && findQuestionById(id))
+      .sort((a, b) => due(a) - due(b));
+  }
+
+  function updateDueCount() {
+    const btn = $('btnDue');
+    if (!btn) return;
+    const count = dueIds().length;
+    btn.textContent = '复习到期错题（' + count + '）';
+    btn.disabled = !count;
+  }
+
+  function planReview(id, correct) {
+    const plans = store.reviews ||= {};
+    const gaps = [10, 1440, 4320, 10080, 21600, 43200];
+    const level = correct ? Math.min((plans[id]?.level || 0) + 1, gaps.length - 1) : 0;
+    const at = Date.now();
+    plans[id] = { level, at, due: at + gaps[level] * 60000 };
+  }
+
   function recordOutcome(q, isCorrect) {
+    store.streakAt = Date.now();
+    if (!isCorrect || store.wrongIds.includes(q.id)) planReview(q.id, isCorrect);
+    (store.wrongUpdated ||= {})[q.id] = Date.now();
     store.totalAnswered++;
     if (!store.wrongRightStreak) store.wrongRightStreak = {};
     if (isCorrect) {
@@ -1177,6 +1215,12 @@
     }
     saveStore();
     updatePracticeStats();
+  }
+
+  function resetWrongProgress(id) {
+    delete store.wrongRightStreak[id];
+    (store.wrongUpdated ||= {})[id] = Date.now();
+    (store.reviews ||= {})[id] = { at: Date.now(), due: 0, level: 0 };
   }
 
   function addWrongQuestion(q, silent) {
@@ -1328,6 +1372,7 @@
   let reviewTab = 'wrong';
 
   function renderReviewView() {
+    updateDueCount();
     // 章节掌握度
     const cats = DS_QUESTIONS.CATEGORIES.filter(c => c.id !== 'all');
     $('masteryList').innerHTML = cats.map(c => {
@@ -1619,6 +1664,12 @@
     }
   }
 
+  function validAiChoice(item) {
+    if (!Array.isArray(item?.options) || item.options.length !== 4 || !/^[0-3]$/.test(String(item.answer))) return false;
+    const keys = item.options.map(t => String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim());
+    return keys.every(Boolean) && new Set(keys).size === 4;
+  }
+
   async function generateAiWeakQuestions() {
     if (!(store.aiCfg && store.aiCfg.apiKey)) {
       showToast('请先到「题库设置」页填入你的 Google Gemini（或兼容接口）API Key');
@@ -1654,11 +1705,11 @@
       const arr = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
       let added = 0;
       arr.forEach(item => {
-        if (item && item.stem && Array.isArray(item.options) && item.options.length === 4) {
+        if (item && item.stem && validAiChoice(item)) {
           const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
           // 随机打乱 4 个选项顺序并重算 answer，防止 AI 总是把正确答案放 A
           const pairs = item.options.map((text, idx) => ({
-            text: String(text || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+            text: String(text ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
             isAns: idx === origAns
           }));
           for (let i = pairs.length - 1; i > 0; i--) {
@@ -1780,12 +1831,12 @@
       ]);
       const objMatch = raw.match(/\{[\s\S]*\}/);
       const item = JSON.parse(objMatch ? objMatch[0] : raw);
-      if (!item || !item.stem || !Array.isArray(item.options) || item.options.length !== 4) {
+      if (!item || !item.stem || !validAiChoice(item)) {
         throw new Error('返回格式不完整');
       }
       const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
       const pairs = item.options.map((text, idx) => ({
-        text: String(text || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+        text: String(text ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
         isAns: idx === origAns
       }));
       for (let i = pairs.length - 1; i > 0; i--) {
@@ -1854,17 +1905,19 @@
       const itemId = item.id ? String(item.id).trim() : ('batch-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 900));
       if (seenIds.has(itemId) || seenStems.has(stem)) return;
 
-      const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3
-        ? Number(item.answer)
-        : (Number.isInteger(Number(item.correctIndex)) ? Number(item.correctIndex) : 0);
+      const rawAnswer = item.answer ?? item.correctIndex;
+      if (!/^[0-3]$/.test(String(rawAnswer))) return;
+      const origAns = Number(rawAnswer);
+      const keys = rawOpts.map(t => String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim());
+      if (keys.some(k => !k) || new Set(keys).size !== 4) return;
 
       let finalOpts, finalAns;
       if (preserveOrder || itemId.startsWith('rem-')) {
-        finalOpts = rawOpts.map(t => String(t || '').trim());
+        finalOpts = rawOpts.map(t => String(t ?? '').trim());
         finalAns = origAns;
       } else {
         const pairs = rawOpts.map((t, i) => ({
-          text: String(t || '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+          text: String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
           isAns: i === origAns
         }));
         for (let i = pairs.length - 1; i > 0; i--) {
@@ -1939,7 +1992,7 @@
     if (!hasAi) {
       // 若在刷题卡右上角直接点「✨ 实时新题」但没网/没配Key，自动用本地12类动态引擎秒出一道全新题兜底！
       if (!logEl) {
-        const dynQ = DS_QUESTIONS.generateDynamicQuestion(practice.cat || 'all');
+        const dynQ = matchingDynamic();
         if (dynQ) {
           if (currentView !== 'practice') switchView('practice');
           practice.history.push(dynQ);
@@ -2088,6 +2141,12 @@
 
   // ==================== 事件绑定与初始化 ====================
   function bindEvents() {
+    setInterval(() => { if (currentView === 'review') updateDueCount(); }, 30000);
+    if ($('btnDue')) $('btnDue').onclick = () => {
+      const ids = dueIds();
+      if (!ids.length) return updateDueCount();
+      startWrongBatch(ids);
+    };
     // 顶部 & 手机底部导航
     document.querySelectorAll('.nav-tab, .mob-tab').forEach(btn => {
       btn.onclick = () => switchView(btn.dataset.view);
@@ -2219,6 +2278,8 @@
       const btn = e.target.closest('.seg-btn');
       if (!btn) return;
       practice.diff = btn.dataset.diff;
+      practice.retryQueue = null;
+      practice.inRetryBatch = false;
       document.querySelectorAll('#qDiffGroup .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
       practice.history = [];
       practice.historyAnswers = {};
@@ -2285,6 +2346,7 @@
       if (!q) return;
       const idx = store.wrongIds.indexOf(q.id);
       if (idx >= 0) {
+        resetWrongProgress(q.id);
         store.wrongIds.splice(idx, 1);
         showToast('已移出错题本');
       } else {
@@ -2431,8 +2493,8 @@
       practice.history = [];
       practice.historyAnswers = {};
       practice.histIdx = -1;
+      practice.currentQ = null;
       switchView('practice');
-      loadNextQuestion();
     };
 
     $('reviewTabGroup').onclick = e => {
@@ -2443,16 +2505,17 @@
       renderReviewView();
     };
 
-    $('btnRetryWrongAll').onclick = () => {
+    $('btnRetryWrongAll').onclick = () => startWrongBatch(store.wrongIds);
+    function startWrongBatch(ids) {
       if (!store.wrongIds.length) { showToast('错题本是空的'); return; }
-      practice.retryQueue = store.wrongIds.slice();
+      practice.retryQueue = ids.slice();
       practice.inRetryBatch = true;
       practice.history = [];
       practice.historyAnswers = {};
       practice.histIdx = -1;
+      practice.currentQ = null;
       switchView('practice');
-      loadNextQuestion();
-      showToast(`已载入 ${store.wrongIds.length} 道错题开始专项重刷！`);
+      showToast(`已载入 ${ids.length} 道错题开始专项重刷！`);
     };
     $('btnExportMd').onclick = exportReviewMarkdown;
 
@@ -2474,6 +2537,7 @@
         const id = rmBtn.dataset.removeId;
         const arr = reviewTab === 'wrong' ? store.wrongIds : store.favIds;
         const i = arr.indexOf(id);
+        if (reviewTab === 'wrong') resetWrongProgress(id);
         if (i >= 0) arr.splice(i, 1);
         saveStore();
         updateBadges();
@@ -2560,6 +2624,7 @@
     $('btnSaveCustomQ').onclick = () => {
       const stem = $('addStem').value.trim();
       const opts = [$('addOptA').value.trim(), $('addOptB').value.trim(), $('addOptC').value.trim(), $('addOptD').value.trim()];
+      if (new Set(opts).size !== 4) return showToast('请填写四个不同的选项');
       if (!stem || opts.some(o => !o)) {
         showToast('请把题干和 A/B/C/D 四个选项填完整');
         return;
@@ -2608,6 +2673,8 @@
       store.totalAnswered = 0;
       store.totalCorrect = 0;
       store.streak = 0;
+      store.streakAt = Date.now();
+      store.wrongIds.forEach(resetWrongProgress);
       store.wrongIds = [];
       store.wrongSnapshots = {};
       store.catStats = JSON.parse(JSON.stringify(defaultStore.catStats));
@@ -2641,6 +2708,8 @@
             totalAnswered: store.totalAnswered,
             totalCorrect: store.totalCorrect,
             streak: store.streak,
+            streakAt: store.streakAt || 0,
+            reviews: store.reviews || {},
             _cntTotal: H.prepareLocalCounter(meta, 'total', store.totalAnswered),
             _cntCorrect: H.prepareLocalCounter(meta, 'correct', store.totalCorrect),
             catStats: store.catStats,
@@ -2649,6 +2718,7 @@
             _trWrong: H.prepareLocalListTrack(meta, 'wrong', store.wrongIds, x => x),
             wrongSnapshots: store.wrongSnapshots,
             wrongRightStreak: store.wrongRightStreak || {},
+            wrongUpdated: store.wrongUpdated || {},
             favIds: store.favIds,
             _trFav: H.prepareLocalListTrack(meta, 'fav', store.favIds, x => x),
             favSnapshots: store.favSnapshots,
@@ -2660,7 +2730,15 @@
           if (!remote || typeof remote !== 'object') return;
           store.totalAnswered = H.mergeCounter(meta, 'total', store.totalAnswered, remote._cntTotal, remote.totalAnswered);
           store.totalCorrect = Math.min(store.totalAnswered, H.mergeCounter(meta, 'correct', store.totalCorrect, remote._cntCorrect, remote.totalCorrect));
-          store.streak = Math.max(store.streak || 0, remote.streak || 0);
+          if ((remote.streakAt || 0) > (store.streakAt || 0) ||
+              (!remote.streakAt && !store.streakAt && !store.streak && remote.streak)) {
+            store.streak = remote.streak || 0;
+            store.streakAt = remote.streakAt || 0;
+          }
+          const plans = store.reviews ||= {};
+          for (const [id, plan] of Object.entries(remote.reviews || {})) {
+            if (plan?.at > (plans[id]?.at || 0)) plans[id] = plan;
+          }
           Object.keys(store.catStats || {}).forEach(c => {
             const rc = (remote.catStats && remote.catStats[c]) || {};
             const rcc = remote._catCounters || {};
@@ -2672,11 +2750,18 @@
           store.favSnapshots = Object.assign({}, remote.favSnapshots || {}, store.favSnapshots || {});
           store.wrongIds = H.mergeTrackedList(meta, 'wrong', store.wrongIds, remote.wrongIds || [], remote._trWrong, x => x);
           store.favIds = H.mergeTrackedList(meta, 'fav', store.favIds, remote.favIds || [], remote._trFav, x => x);
-          const mergedStreak = Object.assign({}, remote.wrongRightStreak || {});
-          Object.keys(store.wrongRightStreak || {}).forEach(k => {
-            mergedStreak[k] = Math.max(mergedStreak[k] || 0, store.wrongRightStreak[k] || 0);
-          });
-          store.wrongRightStreak = mergedStreak;
+          store.wrongUpdated ||= {};
+          for (const id of store.wrongIds) {
+            const at = remote.wrongUpdated?.[id] || 0;
+            if (at > (store.wrongUpdated[id] || 0) ||
+                (!at && !store.wrongUpdated[id] && !Object.hasOwn(store.wrongRightStreak, id))) {
+              store.wrongRightStreak[id] = remote.wrongRightStreak?.[id] || 0;
+              store.wrongUpdated[id] = at;
+            }
+          }
+          for (const id of Object.keys(store.wrongRightStreak)) {
+            if (!store.wrongIds.includes(id)) delete store.wrongRightStreak[id];
+          }
           const seenQ = new Set((store.customQuestions || []).map(q => q && q.id));
           (remote.customQuestions || []).forEach(q => {
             if (q && q.id && !seenQ.has(q.id)) {

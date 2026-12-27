@@ -1,5 +1,5 @@
 // 数据结构与算法 · 动画刷题助手 PWA 离线缓存服务（零外部依赖，断网也能完整运行）
-const CACHE_NAME = 'ds-anim-pwa-v8';
+const CACHE_NAME = 'ds-anim-pwa-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -26,7 +26,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('ds-anim-pwa-v') && k !== CACHE_NAME).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

@@ -525,7 +525,16 @@
       if (d !== correctStr && !set.includes(d)) set.push(d);
       if (set.length === 4) break;
     }
-    while (set.length < 4) set.push(String((Number(correctStr) || 0) + set.length + 2));
+    // 数值题补不同的数，数组题轮换顺序，避免出现重复选项或 NaN。
+    let n = 1;
+    while (set.length < 4) {
+      const list = correctStr.startsWith('[') ? correctStr.slice(1, -1).split(/,\s*/) : [];
+      const candidate = list.length > n
+        ? '[' + list.slice(n).concat(list.slice(0, n)).join(', ') + ']'
+        : String((Number(correctStr) || 0) + n);
+      if (!set.includes(candidate)) set.push(candidate);
+      n++;
+    }
     const mixed = shuffle(set);
     return { options: mixed, answer: mixed.indexOf(correctStr) };
   }
