@@ -1064,6 +1064,10 @@
   }
 
   function renderCurrentQuestion(q) {
+    if (practice.exam) {
+      q = practice.exam.questions[practice.exam.idx];
+      Study.exam.save();
+    }
     practice.currentQ = q;
     globalThis.Study?.start(q, 'qStem', !!practice.exam);
     practice.answered = false;
@@ -1278,7 +1282,9 @@
 
     // 限时模考模式：仅记录选择，交卷统一评分
     if (practice.exam) {
+      if (!Study.exam.canAnswer()) return;
       practice.exam.answers[practice.exam.idx] = idx;
+      Study.exam.save();
       document.querySelectorAll('#qOptions .opt-btn').forEach(b => {
         b.style.borderColor = Number(b.dataset.idx) === idx ? 'var(--accent)' : '';
         b.style.background = Number(b.dataset.idx) === idx ? 'var(--accent-soft)' : '';
@@ -1302,7 +1308,7 @@
 
   // 限时模考
   function startExam() {
-    if (practice.exam && practice.exam.timer) clearInterval(practice.exam.timer);
+    if (practice.exam) return;
     const all = getAllStaticQuestions().filter(q => !referenceOnly(q) && Number.isInteger(q.answer) && validAiChoice(q));
     for (let i = all.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -1319,32 +1325,23 @@
       questions: qs,
       idx: 0,
       answers: new Array(qs.length).fill(null),
-      remainSec: 15 * 60,
-      timer: null
+      remainSec: 15 * 60
     };
 
+    resumePaper();
+    showToast('10 题限时模考已开始，加油！');
+  }
+
+  function resumePaper(deadline) {
     $('examBanner').classList.remove('hidden');
     $('practiceFilterCard').classList.add('hidden');
-    const tick = () => {
-      if (!practice.exam) return;
-      const m = String(Math.floor(practice.exam.remainSec / 60)).padStart(2, '0');
-      const s = String(practice.exam.remainSec % 60).padStart(2, '0');
-      $('examTimer').textContent = `${m}:${s}`;
-      if (practice.exam.remainSec <= 0) {
-        finishExam();
-      } else {
-        practice.exam.remainSec--;
-      }
-    };
-    tick();
-    practice.exam.timer = setInterval(tick, 1000);
-    renderCurrentQuestion(qs[0]);
-    showToast('10 题限时模考已开始，加油！');
+    renderCurrentQuestion(practice.exam.questions[practice.exam.idx]);
+    Study.exam.run(practice.exam, practice.exam.remainSec, finishExam, deadline);
   }
 
   function finishExam() {
     if (!practice.exam) return;
-    clearInterval(practice.exam.timer);
+    Study.exam.stop();
     const { questions, answers } = practice.exam;
     practice.lastExamQuestions = questions.slice();
     let rightCnt = 0;
@@ -2818,6 +2815,13 @@
       });
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+    const savedExam = Study.exam.restore();
+    if (savedExam) {
+      practice.exam = savedExam.paper;
+      practice.currentQ = practice.exam.questions[practice.exam.idx];
+      switchView('practice');
+      resumePaper(savedExam.deadline);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);
@@ -2834,7 +2838,7 @@
       return;
     }
     const button = e.target.closest('button');
-    last = button && /^(btnSubmitExam|btnQuitExam|btnSubmitQuiz|btnQuizNext|btnNextQ|btnNextWord|btnStartQuiz|btnStartExam|btnRevealSelf|btnRevealAnswer)$/.test(button.id)
+    last = button && /^(btnSubmitExam|btnQuitExam|btnSubmitQuiz|btnQuizNext|btnExamNext|btnNextQ|btnNextWord|btnStartQuiz|btnStartExam|btnRevealSelf|btnRevealAnswer)$/.test(button.id)
       ? { time: e.timeStamp, x: e.clientX, y: e.clientY } : null;
   }, true);
 })();
