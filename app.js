@@ -17,12 +17,6 @@
     return escHtml(text).replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
   }
 
-  function formatAiRichText(text) {
-    return escHtml(text)
-      .replace(/^#{1,6}\s*/gm, '')
-      .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`\n]+?)`/g, '<code class="inline-code">$1</code>');
-  }
 
   let toastTimer = null;
   function showToast(msg) {
@@ -48,7 +42,7 @@
     },
     wrongIds: [],
     wrongSnapshots: {}, // 保存动态题快照，方便错题重刷
-    wrongRightStreak: {}, // 错题连对计数（连对 2 次自动毕业移出错题本）
+    wrongRightStreak: {}, // 错题连对计数（跨天复测通过后移出错题本）
     favIds: [],
     favSnapshots: {},
     customQuestions: [],
@@ -1066,6 +1060,7 @@
 
   function renderCurrentQuestion(q) {
     practice.currentQ = q;
+    globalThis.Study?.start(q, 'qStem', !!practice.exam);
     practice.answered = false;
 
     const inExam = !!practice.exam;
@@ -1090,7 +1085,8 @@
     if ($('qOnlineTag')) $('qOnlineTag').classList.toggle('hidden', !(q.isOnline || /^(ai-|rem-|batch-|custom-)/.test(String(q.id || ''))));
     $('qRetryTag').classList.toggle('hidden', !q._isRetry);
 
-    $('qStem').innerHTML = formatRichText(q.stem);
+    if (window.Study) Study.rich($('qStem'), q.stem);
+    else $('qStem').innerHTML = formatRichText(q.stem);
     $('qHintBox').classList.add('hidden');
     $('qHintBox').textContent = '思路提示：' + (q.hint || '先画草图推演过程再核对选项。');
     $('qExplainBox').classList.add('hidden');
@@ -1182,29 +1178,38 @@
     plans[id] = { level, at, due: at + gaps[level] * 60000 };
   }
 
-  function recordOutcome(q, isCorrect) {
+  function recordOutcome(q, isCorrect, exam = false) {
+    const practiceLog = !exam && globalThis.Study;
+    if (practiceLog && q) practiceLog.record(q, isCorrect);
+    const guessed = practiceLog && ['纯猜','提示','犹豫'].includes(practiceLog.confidence);
     store.streakAt = Date.now();
-    if (!isCorrect || store.wrongIds.includes(q.id)) planReview(q.id, isCorrect);
+    if (!isCorrect || guessed || store.wrongIds.includes(q.id)) planReview(q.id, isCorrect && !guessed);
     (store.wrongUpdated ||= {})[q.id] = Date.now();
     store.totalAnswered++;
     if (!store.wrongRightStreak) store.wrongRightStreak = {};
     if (isCorrect) {
       store.totalCorrect++;
       store.streak++;
-      // 错题自动毕业机制：错题本里的题连对 2 次自动移出！
+      if (guessed) addWrongQuestion(q, true);
       const wIdx = store.wrongIds.indexOf(q.id);
       if (wIdx >= 0) {
-        const nextCnt = (store.wrongRightStreak[q.id] || 0) + 1;
-        if (nextCnt >= 2) {
+        const stamps = store.lastIndependent ||= {};
+        if (guessed || ['提示','犹豫'].includes(practiceLog?.confidence)) {
+          store.wrongRightStreak[q.id] = 0;
+          delete stamps[q.id];
+        } else if (!stamps[q.id]) {
+          stamps[q.id] = Date.now();
+          store.wrongRightStreak[q.id] = 1;
+          showToast('已独立答对，至少 24 小时后再复测');
+        } else if (Date.now() - stamps[q.id] >= 86400000) {
           store.wrongIds.splice(wIdx, 1);
+          delete stamps[q.id];
           delete store.wrongRightStreak[q.id];
-          showToast('🎉 本题已连对 2 次，自动移出错题本毕业！');
-        } else {
-          store.wrongRightStreak[q.id] = nextCnt;
-          showToast('进步！再答对 1 次本题自动移出错题本');
+          showToast('跨天复测通过，已移出错题本');
         }
       }
     } else {
+      if (store.lastIndependent) delete store.lastIndependent[q.id];
       store.streak = 0;
       store.wrongRightStreak[q.id] = 0;
       addWrongQuestion(q, true);
@@ -1219,6 +1224,7 @@
 
   function resetWrongProgress(id) {
     delete store.wrongRightStreak[id];
+    if (store.lastIndependent) delete store.lastIndependent[id];
     (store.wrongUpdated ||= {})[id] = Date.now();
     (store.reviews ||= {})[id] = { at: Date.now(), due: 0, level: 0 };
   }
@@ -1240,7 +1246,8 @@
     $('qExplainHead').textContent = verdictText
       ? `${verdictText}（正确答案：${keys[q.answer]}）`
       : `参考答案：${keys[q.answer]} — ${q.options[q.answer]}`;
-    $('qExplainBody').innerHTML = formatRichText(q.explanation || '暂无解析');
+    if (window.Study) Study.rich($('qExplainBody'), q.explanation || '暂无解析');
+    else $('qExplainBody').innerHTML = formatRichText(q.explanation || '暂无解析');
     if (q.pitfall) {
       $('qPitfallBox').classList.remove('hidden');
       $('qPitfallBox').textContent = '易错提醒：' + q.pitfall;
@@ -1343,7 +1350,7 @@
       const ok = userAns === q.answer;
       if (ok) rightCnt++;
       else addWrongQuestion(q, true);
-      recordOutcome(q, ok);
+      recordOutcome(q, ok, true);
       return `
         <div class="review-item">
           <div class="review-item-stem">${i + 1}. ${formatRichText(q.stem)}</div>
@@ -1408,7 +1415,7 @@
           <div class="q-tags">
             <span class="tag tag-primary">${escHtml(catLabel(q.cat))}</span>
             <span class="tag tag-soft">${escHtml(q.sub || '')}</span>
-            ${reviewTab === 'wrong' ? `<span class="grad-pill">连对 ${(store.wrongRightStreak && store.wrongRightStreak[q.id]) || 0}/2 次毕业</span>` : ''}
+            ${reviewTab === 'wrong' ? `<span class="grad-pill">独立答对 ${store.lastIndependent?.[q.id] ? 1 : 0}/2 · 跨天复测</span>` : ''}
           </div>
           <div class="review-item-stem">${formatRichText(q.stem)}</div>
           <div style="font-size:12.5px;color:var(--success);font-weight:700;">答案：${keys[q.answer]}. ${formatRichText(q.options[q.answer])}</div>
@@ -1445,7 +1452,7 @@
   }
 
   function downloadFile(content, filename, mime) {
-    const blob = new Blob([content], { type: mime });
+    const blob = new Blob([mime.startsWith('text/') ? '\uFEFF' : '', content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1658,7 +1665,7 @@
         { role: 'system', content: '你是耐心的考研 408 数据结构助教，请用通俗直观的语言分步讲解题目，并提醒一个初学者最容易掉进的坑。' },
         { role: 'user', content: `题目：${q.stem}\n选项：${q.options.join(' | ')}\n标准解析：${q.explanation}` }
       ]);
-      box.innerHTML = formatAiRichText(reply);
+      Study.rich(box, reply);
     } catch (e) {
       box.textContent = '请求失败：' + e.message;
     }
@@ -1804,7 +1811,7 @@
       if (offlineQ) {
         practice.history.push(offlineQ);
         practice.histIdx = practice.history.length - 1;
-        renderCurrentQuestion(offlineQ);
+        renderCurrentQuestion(Study.variant(offlineQ, baseQ));
         showToast(`🔄 已为你生成【${baseQ.sub || '同考点'}】举一反三变式题！`);
       } else {
         showToast('未找到更多同考点题');
@@ -1862,14 +1869,14 @@
       updatePracticeStats();
       practice.history.push(newQ);
       practice.histIdx = practice.history.length - 1;
-      renderCurrentQuestion(newQ);
+      renderCurrentQuestion(Study.variant(newQ, baseQ));
       showToast(`🔄 AI 已针对【${cleanSub}】现出一道举一反三新题并入库！`);
     } catch (e) {
       const fallbackQ = pickOfflineVariantQuestion(baseQ);
       if (fallbackQ) {
         practice.history.push(fallbackQ);
         practice.histIdx = practice.history.length - 1;
-        renderCurrentQuestion(fallbackQ);
+        renderCurrentQuestion(Study.variant(fallbackQ, baseQ));
         showToast('AI 暂忙，已自动用本地引擎生成同考点变式题！');
       } else {
         showToast('变式生成失败：' + e.message);
@@ -2340,7 +2347,7 @@
       showToast('已记入错题本，考前重点复习！');
     };
 
-    $('btnShowHint').onclick = () => $('qHintBox').classList.toggle('hidden');
+    $('btnShowHint').onclick = () => { globalThis.Study?.hint(); $('qHintBox').classList.toggle('hidden'); };
     $('btnToggleWrong').onclick = () => {
       const q = practice.currentQ;
       if (!q) return;
@@ -2440,10 +2447,10 @@
         if (!f) return;
         const r = new FileReader();
         r.onload = () => {
-          $('liveBatchText').value = r.result || '';
+          try { $('liveBatchText').value = Study.decode(r.result); } catch { alert('文件编码异常，请重新导出 UTF-8 文件'); }
           $('liveBatchLog').textContent = `已读取文件 ${f.name}，点下方「校验并批量实时入库」即可！`;
         };
-        r.readAsText(f);
+        r.readAsArrayBuffer(f);
       };
     }
     if ($('btnSubmitLiveBatch')) {
@@ -2648,7 +2655,7 @@
     };
 
     $('btnBackupJson').onclick = () => {
-      downloadFile(JSON.stringify(store, null, 2), '数据结构助手_进度备份.json', 'application/json');
+      downloadFile(JSON.stringify({...store, aiCfg:undefined, studyLog:globalThis.Study?.exportLog()}, null, 2), '数据结构助手_进度备份.json', 'application/json');
       showToast('进度 JSON 已导出');
     };
     $('inpRestoreJson').onchange = e => {
@@ -2657,7 +2664,9 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const parsed = JSON.parse(reader.result);
+          const parsed = JSON.parse(Study.decode(reader.result));
+          globalThis.Study?.importLog(parsed.studyLog);
+          delete parsed.studyLog;
           Object.assign(store, parsed);
           saveStore();
           updatePracticeStats();
@@ -2666,7 +2675,7 @@
           showToast('JSON 格式无效，恢复失败');
         }
       };
-      reader.readAsText(file);
+      reader.readAsArrayBuffer(file);
     };
     $('btnResetAll').onclick = () => {
       if (!confirm('确定要清空所有做题统计与错题本吗？（自定义录入的题目和 AI 配置会保留）')) return;
@@ -2718,6 +2727,7 @@
             _trWrong: H.prepareLocalListTrack(meta, 'wrong', store.wrongIds, x => x),
             wrongSnapshots: store.wrongSnapshots,
             wrongRightStreak: store.wrongRightStreak || {},
+            lastIndependent: store.lastIndependent || {},
             wrongUpdated: store.wrongUpdated || {},
             favIds: store.favIds,
             _trFav: H.prepareLocalListTrack(meta, 'fav', store.favIds, x => x),
@@ -2756,11 +2766,15 @@
             if (at > (store.wrongUpdated[id] || 0) ||
                 (!at && !store.wrongUpdated[id] && !Object.hasOwn(store.wrongRightStreak, id))) {
               store.wrongRightStreak[id] = remote.wrongRightStreak?.[id] || 0;
+              (store.lastIndependent ||= {})[id] = remote.lastIndependent?.[id] || 0;
               store.wrongUpdated[id] = at;
             }
           }
           for (const id of Object.keys(store.wrongRightStreak)) {
-            if (!store.wrongIds.includes(id)) delete store.wrongRightStreak[id];
+            if (!store.wrongIds.includes(id)) {
+              delete store.wrongRightStreak[id];
+              if (store.lastIndependent) delete store.lastIndependent[id];
+            }
           }
           const seenQ = new Set((store.customQuestions || []).map(q => q && q.id));
           (remote.customQuestions || []).forEach(q => {

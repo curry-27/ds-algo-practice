@@ -100,7 +100,7 @@ test('难度筛选不返回其他难度或章节的题目', () => {
   assert.ok(!ctx.validAiChoice({ options: ['1','2','3','3'], answer: 1 }));
 });
 
-test('连对一次后答错清零，再连对两次才移出错题本', () => {
+test('答错后重置，同日连对不毕业，隔 24 小时再独立答对毕业', () => {
   const store = { wrongIds: [], totalAnswered: 0, totalCorrect: 0, catStats: {}, streak: 0 };
   const ctx = functions('recordOutcome planReview addWrongQuestion', {
     store, saveStore() {}, updatePracticeStats() {}, updateBadges() {}, updateQuestionActionBtns() {}, showToast() {}
@@ -109,6 +109,9 @@ test('连对一次后答错清零，再连对两次才移出错题本', () => {
   for (const ok of [false, true, false, true]) ctx.recordOutcome(q, ok);
   assert.equal(store.wrongRightStreak.q, 1);
   assert.equal(store.wrongIds.length, 1);
+  ctx.recordOutcome(q, true);
+  assert.equal(store.wrongIds.length, 1);
+  store.lastIndependent.q -= 86400001;
   ctx.recordOutcome(q, true);
   assert.equal(store.wrongIds.length, 0);
 });
