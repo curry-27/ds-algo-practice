@@ -969,9 +969,14 @@
     updateBadges();
   }
 
+  function referenceOnly(q) {
+    return !!q?.aiGenerated || /^(ai-|var-)/.test(q?.id);
+  }
+
   function getFilteredPool() {
     return getAllStaticQuestions().filter(q => {
       if (practice.cat !== 'all' && q.cat !== practice.cat) return false;
+      if (referenceOnly(q)) return false;
       if (practice.diff !== 'all' && q.diff !== practice.diff) return false;
       return true;
     });
@@ -1085,7 +1090,7 @@
     if ($('qOnlineTag')) $('qOnlineTag').classList.toggle('hidden', !(q.isOnline || /^(ai-|rem-|batch-|custom-)/.test(String(q.id || ''))));
     $('qRetryTag').classList.toggle('hidden', !q._isRetry);
 
-    if (window.Study) Study.rich($('qStem'), q.stem);
+    if (window.Study) Study.rich($('qStem'), (referenceOnly(q) ? '【AI 参考题 · 不计分】' : '') + q.stem);
     else $('qStem').innerHTML = formatRichText(q.stem);
     $('qHintBox').classList.add('hidden');
     $('qHintBox').textContent = '思路提示：' + (q.hint || '先画草图推演过程再核对选项。');
@@ -1099,7 +1104,7 @@
     const keys = ['A', 'B', 'C', 'D'];
     const savedHist = !inExam ? practice.historyAnswers[practice.histIdx] : null;
 
-    if (practice.mode === 'choice' || inExam) {
+    if (inExam || savedHist?.choiceIdx != null || (practice.mode === 'choice' && savedHist?.selfRight == null)) {
       optWrap.classList.remove('hidden');
       selfBox.classList.add('hidden');
       const prevPick = inExam ? practice.exam.answers[practice.exam.idx] : null;
@@ -1243,7 +1248,7 @@
   function showExplanation(q, verdictText) {
     const keys = ['A', 'B', 'C', 'D'];
     $('qExplainBox').classList.remove('hidden');
-    $('qExplainHead').textContent = verdictText
+    $('qExplainHead').textContent = referenceOnly(q) ? 'AI 参考答案 ' + keys[q.answer] + ' · 未经核验，不计分、不自动收错题' : verdictText
       ? `${verdictText}（正确答案：${keys[q.answer]}）`
       : `参考答案：${keys[q.answer]} — ${q.options[q.answer]}`;
     if (window.Study) Study.rich($('qExplainBody'), q.explanation || '暂无解析');
@@ -1269,7 +1274,7 @@
 
   function handleOptionClick(idx) {
     const q = practice.currentQ;
-    if (!q) return;
+    if (!Number.isInteger(idx) || idx < 0 || idx >= (q?.options?.length || 0)) return;
 
     // 限时模考模式：仅记录选择，交卷统一评分
     if (practice.exam) {
@@ -1291,14 +1296,14 @@
       if (bi === q.answer) b.classList.add('correct');
       else if (bi === idx && !isRight) b.classList.add('wrong');
     });
-    recordOutcome(q, isRight);
+    if (!referenceOnly(q)) recordOutcome(q, isRight);
     showExplanation(q, isRight ? '✔ 回答正确！' : '✘ 回答有误，已自动收入错题本');
   }
 
   // 限时模考
   function startExam() {
     if (practice.exam && practice.exam.timer) clearInterval(practice.exam.timer);
-    const all = getAllStaticQuestions().slice();
+    const all = getAllStaticQuestions().filter(q => !referenceOnly(q) && Number.isInteger(q.answer) && validAiChoice(q));
     for (let i = all.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       const t = all[i]; all[i] = all[j]; all[j] = t;
@@ -1349,16 +1354,15 @@
       const userAns = answers[i];
       const ok = userAns === q.answer;
       if (ok) rightCnt++;
-      else addWrongQuestion(q, true);
-      recordOutcome(q, ok, true);
+      if (userAns != null) recordOutcome(q, ok, true);
       return `
         <div class="review-item">
           <div class="review-item-stem">${i + 1}. ${formatRichText(q.stem)}</div>
           <div style="font-size:12.5px;color:${ok ? 'var(--success)' : 'var(--danger)'};font-weight:700;">
-            ${ok ? '✔ 正确' : `✘ 你的选择：${userAns == null ? '未答' : keys[userAns]} ｜ 正确答案：${keys[q.answer]}（已入错题本）`}
+            ${ok ? '✔ 正确' : userAns == null ? '未作答 ｜ 正确答案：' + keys[q.answer] : `✘ 你的选择：${userAns == null ? '未答' : keys[userAns]} ｜ 正确答案：${keys[q.answer]}（已入错题本）`}
           </div>
           <div style="font-size:12.5px;color:var(--muted);">${formatRichText(q.explanation)}</div>
-          ${q.animLink ? `<div><button class="mini-btn active" data-exam-anim="${i}">🎬 在动画中演示这题</button></div>` : ''}
+          ${q.animLink ? `<div><button class="mini-btn active" data-exam-anim="${i}">🎬 查看同类动画</button></div>` : ''}
         </div>`;
     });
 
@@ -1673,7 +1677,7 @@
 
   function validAiChoice(item) {
     if (!Array.isArray(item?.options) || item.options.length !== 4 || !/^[0-3]$/.test(String(item.answer))) return false;
-    const keys = item.options.map(t => String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim());
+    const keys = item.options.map(t => String(t ?? '').replace(/^[A-D][.、:：]\s*/, '').trim());
     return keys.every(Boolean) && new Set(keys).size === 4;
   }
 
@@ -1716,7 +1720,7 @@
           const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
           // 随机打乱 4 个选项顺序并重算 answer，防止 AI 总是把正确答案放 A
           const pairs = item.options.map((text, idx) => ({
-            text: String(text ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+            text: String(text ?? '').replace(/^[A-D][.、:：]\s*/, '').trim(),
             isAns: idx === origAns
           }));
           for (let i = pairs.length - 1; i > 0; i--) {
@@ -1766,7 +1770,7 @@
     }
     // 2. 退而在 85+ 静态/自定义题库中寻找相同子考点（或同章同难度）的不同题目
     const cleanSub = String(baseQ.sub || '').replace(/（.*?）|\(.*?\)/g, '').trim();
-    const all = getAllStaticQuestions().filter(item => item.id !== baseQ.id);
+    const all = getAllStaticQuestions().filter(item => !referenceOnly(item) && item.id !== baseQ.id);
     const recentIds = new Set(practice.history.slice(-6).map(h => h.id));
     let matches = all.filter(item => String(item.sub || '').includes(cleanSub) && cleanSub.length >= 2);
     if (!matches.length) {
@@ -1843,7 +1847,7 @@
       }
       const origAns = Number.isInteger(Number(item.answer)) && Number(item.answer) >= 0 && Number(item.answer) <= 3 ? Number(item.answer) : 0;
       const pairs = item.options.map((text, idx) => ({
-        text: String(text ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+        text: String(text ?? '').replace(/^[A-D][.、:：]\s*/, '').trim(),
         isAns: idx === origAns
       }));
       for (let i = pairs.length - 1; i > 0; i--) {
@@ -1862,7 +1866,8 @@
         explanation: item.explanation || '',
         pitfall: item.pitfall || baseQ.pitfall || '',
         isVariant: true,
-        animLink: inferAnimLinkFromQuestion(baseQ)
+        aiGenerated: true,
+        animLink: null
       };
       store.customQuestions.unshift(newQ);
       saveStore();
@@ -1915,7 +1920,7 @@
       const rawAnswer = item.answer ?? item.correctIndex;
       if (!/^[0-3]$/.test(String(rawAnswer))) return;
       const origAns = Number(rawAnswer);
-      const keys = rawOpts.map(t => String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim());
+      const keys = rawOpts.map(t => String(t ?? '').replace(/^[A-D][.、:：]\s*/, '').trim());
       if (keys.some(k => !k) || new Set(keys).size !== 4) return;
 
       let finalOpts, finalAns;
@@ -1924,7 +1929,7 @@
         finalAns = origAns;
       } else {
         const pairs = rawOpts.map((t, i) => ({
-          text: String(t ?? '').replace(/^[A-D][.、:：\s]+/i, '').trim(),
+          text: String(t ?? '').replace(/^[A-D][.、:：]\s*/, '').trim(),
           isAns: i === origAns
         }));
         for (let i = pairs.length - 1; i > 0; i--) {
@@ -1947,9 +1952,10 @@
         hint: String(item.hint || '').trim(),
         explanation: String(item.explanation || (Array.isArray(item.steps) ? item.steps.join('\n') : '实时导入题目。')).trim(),
         pitfall: String(item.pitfall || '').trim(),
+        aiGenerated: !!(opts?.aiGenerated || item.aiGenerated),
         isOnline: markOnline
       };
-      newQ.animLink = item.animLink || inferAnimLinkFromQuestion(newQ);
+      newQ.animLink = item.animLink || null;
 
       store.customQuestions.unshift(newQ);
       seenIds.add(itemId);
@@ -2034,7 +2040,7 @@
       ]);
       const arrMatch = raw.match(/\[[\s\S]*\]/);
       const parsed = JSON.parse(arrMatch ? arrMatch[0] : raw);
-      const added = sanitizeAndIngestQuestions(parsed, targetCat, { preserveOrder: false, skipSync: false, markOnline: true });
+      const added = sanitizeAndIngestQuestions(parsed, targetCat, { aiGenerated: true, preserveOrder: false, skipSync: false, markOnline: true });
       if (!added.length) throw new Error('生成的题目与现有题库重复或格式不完整，请再点一次');
 
       if (logEl) logEl.textContent = `✓ 已实时生成并入库 ${added.length} 道新题！正在切到新题开刷...`;
@@ -2327,7 +2333,7 @@
 
     $('btnRevealSelf').onclick = () => {
       $('btnRevealSelf').classList.add('hidden');
-      $('selfJudgeBtns').classList.remove('hidden');
+      $('selfJudgeBtns').classList.toggle('hidden', referenceOnly(practice.currentQ));
       showExplanation(practice.currentQ, '');
     };
     $('btnSelfRight').onclick = () => {
@@ -2815,4 +2821,20 @@
   }
 
   document.addEventListener('DOMContentLoaded', init);
+})();
+
+// 交卷或换题时布局会立即移动，避免第二下误点新出现的控件。保留键盘操作和双指缩放。
+(() => {
+  let last = null;
+  document.addEventListener('click', e => {
+    if (!e.detail) return;
+    if (last && e.timeStamp - last.time < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const button = e.target.closest('button');
+    last = button && /^(btnSubmitExam|btnQuitExam|btnSubmitQuiz|btnQuizNext|btnNextQ|btnNextWord|btnStartQuiz|btnStartExam|btnRevealSelf|btnRevealAnswer)$/.test(button.id)
+      ? { time: e.timeStamp, x: e.clientX, y: e.clientY } : null;
+  }, true);
 })();

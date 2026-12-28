@@ -1046,3 +1046,9 @@ html, body {
   .ctrl-btn { padding: 8px 10px; font-size: 12.5px; }
   .scratch-canvas-wrap { height: 55vh; }
 }
+
+/* Double taps should not zoom the page. Keep pinch zoom available. */
+html, body, button, a, label, summary, .option-btn, .opt-btn { touch-action: manipulation; }
+@media (pointer: coarse), (max-width: 850px) {
+  input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable=true] { font-size: 16px !important; }
+}

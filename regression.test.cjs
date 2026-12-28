@@ -90,7 +90,7 @@ test('内置题与一万道动态题的选项和答案', () => {
 
 test('难度筛选不返回其他难度或章节的题目', () => {
   const practice = { cat: 'tree', diff: '提高', useDynamic: true, history: [] };
-  const ctx = functions('getFilteredPool matchingDynamic pickNextQuestion validAiChoice', {
+  const ctx = functions('referenceOnly getFilteredPool matchingDynamic pickNextQuestion validAiChoice', {
     practice, DS_QUESTIONS: { generateDynamicQuestion: cat => ({ cat, diff: '基础' }) },
     getAllStaticQuestions: () => [{ cat: 'linear', diff: '提高' }]
   });

@@ -642,7 +642,7 @@
       hint: '直接代入 (rear - front + MAX) % MAX。',
       explanation: `代入公式：(${rear} - ${front} + ${M}) % ${M} = ${rear - front + M} % ${M} = ${ans} 个元素。`,
       pitfall: '注意是 rear 减 front，不要减反了！',
-      animLink: { id: 'circular-queue', input: 'E:10, E:20, E:30, D, E:40, E:50, E:60, E:70, D, E:80' }
+      animLink: null
     };
   }
 
