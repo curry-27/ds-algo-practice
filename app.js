@@ -2704,6 +2704,14 @@
 
     if (window.SuiteCloudSync) {
       window.SuiteCloudSync.register({
+        openHub(due) {
+          switchView('practice');
+          if (!due) return true;
+          updateDueCount();
+          if ($('btnDue').disabled) return false;
+          $('btnDue').click();
+          return true;
+        },
         appId: 'ds_algo',
         appName: '数据结构与算法 · 动画刷题助手',
         fileName: 'ds-algo-sync.json',
